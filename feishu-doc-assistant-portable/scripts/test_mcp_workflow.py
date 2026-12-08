@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -24,8 +25,8 @@ from pathlib import Path
 import urllib.request
 
 def reply(req, timeout):
-    if req.full_url == 'https://api.github.com/repos/Keye3Tuido/feishu-doc-assistant-portable/releases/latest':
-        return Reply({'tag_name': 'v1.5.0'})
+    if req.full_url == 'https://api.github.com/repos/Keye3Tuido/feishu-workflow-mcp/releases/latest':
+        return Reply({'tag_name': 'v1.5.1'})
     path = req.full_url.split('/open-apis', 1)[1]
     method = req.get_method()
     state_file = Path(os.environ['WORKFLOW_TEST_STATE'])
@@ -63,6 +64,7 @@ def reply(req, timeout):
                               'text': {'elements': [{'text_run': {'content': state['text']}}]}}}
     elif method == 'POST' and path.startswith('/im/v1/messages?'):
         state['receipts'] += 1
+        fail = state.get('receipt_timeout', False)
         if state.get('reject_receipt'):
             code = 12345
             state['reject_receipt'] = False
@@ -108,26 +110,37 @@ class MCPWorkflowTests(unittest.TestCase):
         state = root / 'remote.json'
         identity = {'open_id': 'ou_fake', 'name': 'Example User', 'tenant_key': 'fixture-tenant'}
         config.write_text(json.dumps({'app_id': 'fixture-app', 'app_secret': 'fixture-secret', 'tenant_key': 'fixture-tenant'}))
-        session.write_text(json.dumps({'app_id': 'fixture-app', 'identity': identity, 'tokens': {
+        cached_identity = {key: identity[key] for key in ('open_id', 'tenant_key')}
+        session.write_text(json.dumps({'app_id': 'fixture-app', 'identity': cached_identity, 'tokens': {
             'access_token': 'fixture-user-token', 'expires_at': 4_000_000_000,
         }}))
         state.write_text(json.dumps({'identity': identity, 'revision': 7, 'text': 'old', 'writes': 0,
                                      'receipts': 0, 'requests': []}))
         env = {**os.environ, 'PYTHONPATH': str(scripts), 'WORKFLOW_TEST_STATE': str(state),
                'FEISHU_PORTABLE_CONFIG_PATH': str(config), 'FEISHU_PORTABLE_SESSION_PATH': str(session)}
-        hook = installed / 'adapters/codex/runtime.py'
         setup = subprocess.run([sys.executable, str(scripts / 'delivery.py'), 'bind', str(root),
                                 'https://example.feishu.cn/docx/doc1', 'block1'],
                                env=env, capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(setup.stdout)['revision'], 7)
-        # The installed native adapter derives state from the directory containing its core.
-        hook = root / 'hooks' / hook.name
-        hook.parent.mkdir()
-        shutil.copy(installed / 'adapters/codex/runtime.py', hook)
-        shutil.copy(scripts / 'gate_core.py', hook.parent)
-        shutil.copy(scripts / 'skill_update.py', hook.parent)
-        env['FEISHU_PORTABLE_GATE_HOME'] = str(hook.parent)
-        env['FEISHU_PORTABLE_SKILL_ROOT'] = str(installed)
+        hook_home = root / 'hooks'
+        hook_config = root / 'hooks.json'
+        hook_id = 'feishu-doc-assistant-confirmation-feedback-gate'
+        hook_config.write_text(json.dumps({'hooks': {'UserPromptSubmit': [
+            {'hooks': [{'type': 'command', 'command': 'old-command', 'statusMessage': hook_id}]}
+        ]}}))
+        subprocess.run([sys.executable, str(installed / 'adapters/codex/install.py'), '--replace-bound-hook',
+                        '--hook-config', str(hook_config), '--runtime-dir', str(hook_home),
+                        '--config', str(config), '--session', str(session)], env=env, capture_output=True, check=True)
+        handlers = json.loads(hook_config.read_text())['hooks']
+        self.assertEqual(len(handlers['UserPromptSubmit']), 1)
+        self.assertEqual(handlers['UserPromptSubmit'][0]['hooks'][0]['statusMessage'], hook_id)
+        request = root / 'read.json'
+        request.write_text(json.dumps({'path': '/docx/v1/documents/doc1/raw_content'}))
+        cli_env = {key: value for key, value in env.items() if not key.startswith('FEISHU_PORTABLE_')}
+        cli_read = subprocess.run([sys.executable, str(hook_home / (hook_id + '.py')), 'read', str(request)],
+                                  env=cli_env, capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(cli_read.stdout)['data']['content'], 'old')
+        env['FEISHU_PORTABLE_GATE_HOME'] = str(hook_home)
         params = StdioServerParameters(command=sys.executable, args=[str(scripts / 'mcp_server.py')], env=env)
 
         def read_state():
@@ -138,9 +151,22 @@ class MCPWorkflowTests(unittest.TestCase):
 
         def native(event, **data):
             raw = json.dumps({'hook_event_name': event, 'session_id': 'host-session', **data})
-            completed = subprocess.run([sys.executable, str(hook)], input=raw, env=env,
+            command = handlers[event][0]['hooks'][0]['command']
+            completed = subprocess.run(shlex.split(command), input=raw, env=env,
                                        capture_output=True, text=True, check=True)
             return json.loads(completed.stdout)
+
+        claude_home = root / 'claude-hooks'
+        claude_config = root / 'claude.json'
+        subprocess.run([sys.executable, str(installed / 'adapters/claude-code/install.py'),
+                        '--hook-config', str(claude_config), '--runtime-dir', str(claude_home)],
+                       env=env, capture_output=True, check=True)
+        claude_handlers = json.loads(claude_config.read_text())['hooks']
+        command = claude_handlers['SessionStart'][0]['hooks'][0]['command']
+        claude_start = subprocess.run(shlex.split(command), input=json.dumps({
+            'hook_event_name': 'SessionStart', 'session_id': 'claude-session',
+        }), env=env, capture_output=True, text=True, check=True)
+        self.assertIn('claude-session', json.loads(claude_start.stdout)['systemMessage'])
 
         async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
             hello = await client.initialize()
@@ -218,3 +244,25 @@ class MCPWorkflowTests(unittest.TestCase):
             self.assertEqual((await call('retry_delivery_feedback', apply_args(preview)))['status'], 'complete')
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (2, 4))
             self.assertEqual(sum(method == 'PATCH' for method, _ in read_state()['requests']), 2)
+            self.assertEqual(json.loads(session.read_text())['identity'], cached_identity)
+
+            preview = await prepare('unknown receipt')
+            update_state(timeout=False, receipt_timeout=True)
+            approval(preview)
+            self.assertEqual((await call('apply_delivery', apply_args(preview)))['feedback_status'], 'unknown')
+            await call('retry_delivery_feedback', apply_args(preview), error='definite failed send')
+            self.assertEqual((read_state()['writes'], read_state()['receipts']), (3, 5))
+
+            preview = await prepare('concurrent')
+            update_state(receipt_timeout=False)
+            approval(preview)
+            same_batch = await asyncio.gather(*(call('apply_delivery', apply_args(preview)) for _ in range(2)))
+            self.assertTrue(all(entry['status'] in {'running', 'complete'} for entry in same_batch))
+            self.assertEqual((await call('apply_delivery', apply_args(preview)))['status'], 'complete')
+            self.assertEqual((read_state()['writes'], read_state()['receipts']), (4, 6))
+
+            preview = await prepare('cancelled')
+            approval(preview)
+            native('UserPromptSubmit', prompt='取消飞书', turn_id='cancel-turn')
+            self.assertEqual((await call('apply_delivery', apply_args(preview)))['status'], 'cancelled')
+            self.assertEqual((read_state()['writes'], read_state()['receipts']), (4, 6))

@@ -7,6 +7,13 @@ os.environ['FEISHU_PORTABLE_GATE_HOME'] = str(HERE if (HERE / 'gate_core.py').is
 source = HERE if (HERE / 'gate_core.py').is_file() else HERE.parents[1] / 'scripts'
 sys.path.insert(0, str(source))
 sys.path.insert(0, str(HERE))
+if not os.environ.get('FEISHU_PORTABLE_HOOK_ID') and (HERE / 'installation.json').is_file():
+    installation = json.loads((HERE / 'installation.json').read_text())
+    if installation.get('runtime_path') == str(Path(__file__).resolve()):
+        os.environ['FEISHU_PORTABLE_HOOK_ID'] = installation['hook_id']
+        for key in ('FEISHU_PORTABLE_CONFIG_PATH', 'FEISHU_PORTABLE_SESSION_PATH'):
+            if key in installation.get('binding_paths', {}):
+                os.environ[key] = installation['binding_paths'][key]
 import gate_core as core
 skill_update_error = None
 try:
@@ -39,7 +46,8 @@ if __name__ == '__main__':
             result = core.process_event(normalized)
             if normalized.get('event') == 'session_start':
                 try:
-                    update = skill_update_error or skill_update.run_once(normalized['session_id'])
+                    update = skill_update_error or (
+                        {} if os.environ.get('FEISHU_PORTABLE_PUBLIC_ONLY') else skill_update.run_once(normalized['session_id']))
                 except Exception as error:
                     update = {'status': 'failed', 'error': type(error).__name__, 'next_action': 'ai_check_backup_and_local_files'}
                 if update.get('status') in {'updated', 'failed'}:
@@ -49,9 +57,9 @@ if __name__ == '__main__':
                         result['message'] += '；首次使用技能前，由 AI 按 references/update.md 直接检查备份和本地实际文件。'
                 if skill_update is not None:
                     public = skill_update.check_public()
-                    if public['status'] == 'downloaded':
+                    if public['status'] in {'downloaded', 'failed'}:
                         detail = json.dumps(public, ensure_ascii=False)
-                        result['message'] = '\n'.join(filter(None, (result.get('message'), '公开版本已下载 ' + detail)))
+                        result['message'] = '\n'.join(filter(None, (result.get('message'), 'GitHub 版本检查 ' + detail)))
             print(json.dumps(native_result(event.get('hook_event_name'), result), ensure_ascii=False))
         else: core.main()
     except Exception as error:

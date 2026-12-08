@@ -18,8 +18,8 @@ import zipfile
 
 VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
 ALLOWED_HOSTS = {'feishu.cn', 'larksuite.com'}
-PUBLIC_RELEASES = 'https://github.com/Keye3Tuido/feishu-doc-assistant-portable/releases'
-PUBLIC_API = 'https://api.github.com/repos/Keye3Tuido/feishu-doc-assistant-portable/releases/latest'
+PUBLIC_RELEASES = 'https://github.com/Keye3Tuido/feishu-workflow-mcp/releases'
+PUBLIC_API = 'https://api.github.com/repos/Keye3Tuido/feishu-workflow-mcp/releases/latest'
 PUBLIC_ASSET = 'feishu-doc-assistant-portable.zip'
 MAX_PACKAGE_BYTES = 4 * 1024 * 1024
 REQUIRED_FILES = {

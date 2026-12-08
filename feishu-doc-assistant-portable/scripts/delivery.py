@@ -31,8 +31,15 @@ def api(method, path, token, body=None):
 
 
 def user_session():
-    _, local = gate.local_credentials()
-    config, session = gate.verified_batch_credentials({'app_id': local['app_id'], 'identity': local['identity']})
+    config, session = gate.credentials()
+    local = session['identity']
+    response = gate.http('GET', '/authen/v1/user_info', session['tokens']['access_token'])
+    profile = response.get('data', {})
+    if response.get('code') != 0 or any(
+        not local.get(key) or profile.get(key) != local[key] for key in ('open_id', 'tenant_key')
+    ) or not profile.get('name'):
+        raise ValueError('Feishu user identity does not match the local binding')
+    session = {**session, 'identity': {**local, 'name': profile['name']}}
     return config, session
 
 
@@ -96,12 +103,13 @@ def target_for(project, config, session):
 
 
 def bind(project, url, block_id):
+    project = project_path(project)
     document_id = object_id(urlsplit(url).path.rsplit('/', 1)[-1])
     target = {'document_id': document_id, 'block_id': object_id(block_id), 'url': document_url(url, document_id)}
     config, session = user_session()
     title, revision, _ = snapshot(target, session['tokens']['access_token'])
     gate.save(binding_path(project), {'app_id': config['app_id'], 'tenant_key': config['tenant_key'], 'target': target})
-    return {'project': str(project_path(project)), 'title': title, 'revision': revision, **target}
+    return {'project': str(project), 'title': title, 'revision': revision, **target}
 
 
 def status(project):

@@ -13,19 +13,34 @@ def save(path, value):
     os.replace(temporary, path)
 
 def main():
+    global HOOK_ID
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--hook-config', type=Path, required=True, help='Native Codex hooks JSON path')
     parser.add_argument('--runtime-dir', type=Path, default=Path.home() / '.feishu-doc-assistant-portable/hooks/codex')
+    parser.add_argument('--config', type=Path, help='Private application configuration shared with MCP')
+    parser.add_argument('--session', type=Path, help='Private OAuth session shared with MCP')
+    parser.add_argument('--replace-bound-hook', action='store_true',
+                        help='Update the existing bound Hook using its registration ID and runtime state')
     args = parser.parse_args()
     root = args.runtime_dir.expanduser().resolve(); config = args.hook_config.expanduser().resolve()
     source = Path(__file__).resolve().parents[2]
+    prior = json.loads(config.read_text()) if config.exists() else {'hooks': {}}
+    if args.replace_bound_hook:
+        HOOK_ID = 'feishu-doc-assistant-confirmation-feedback-gate'
+        if not (args.config and args.session and any(
+            h.get('statusMessage') == HOOK_ID
+            for g in prior.get('hooks', {}).get('UserPromptSubmit', []) for h in g.get('hooks', [])
+        )):
+            parser.error('Replacing the bound Hook requires its existing registration and both private binding paths')
+    binding_paths = {key: str(path.expanduser().resolve())
+                     for key, path in [('FEISHU_PORTABLE_CONFIG_PATH', args.config), ('FEISHU_PORTABLE_SESSION_PATH', args.session)]
+                     if path is not None}
     files = {HOOK_ID + '.py': (source / 'adapters/codex/runtime.py').read_bytes(), 'gate_core.py': (source / 'scripts/gate_core.py').read_bytes(), 'skill_update.py': (source / 'scripts/skill_update.py').read_bytes()}
     for name, body in files.items(): compile(body, name, 'exec')
     hashes = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
     bundle = hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     pin = root / 'versions' / bundle
     pin.mkdir(parents=True, exist_ok=True, mode=0o700)
-    prior = json.loads(config.read_text()) if config.exists() else {'hooks': {}}
     events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']
     def registration_fingerprint(value):
         relevant = {}
@@ -60,6 +75,9 @@ def main():
         ' if any(hashlib.sha256(code[name]).hexdigest()!=expected[name] for name in expected): raise ValueError("Hook implementation checksum mismatch")',
         ' os.environ["FEISHU_PORTABLE_GATE_HOME"]=str(root)',
         ' os.environ["FEISHU_PORTABLE_SKILL_ROOT"]='+repr(str(source)),
+        ' os.environ["FEISHU_PORTABLE_HOOK_ID"]=' + repr(HOOK_ID),
+        *(' os.environ[' + repr(key) + ']=' + repr(path) for key, path in binding_paths.items()),
+        *([' os.environ["FEISHU_PORTABLE_PUBLIC_ONLY"]="1"'] if args.replace_bound_hook else []),
         ' sys.path.insert(0,str(root))',
         ' core=types.ModuleType("gate_core");core.__file__=str(root/"gate_core.py");sys.modules["gate_core"]=core',
         ' exec(compile(code["gate_core.py"],core.__file__,"exec"),core.__dict__)',
@@ -99,6 +117,7 @@ def main():
             temporary = target.with_name(name + '.tmp');temporary.write_bytes(body);temporary.chmod(0o600);os.replace(temporary, target)
     save(config, prior)
     report.update(registration_fingerprint=actual_registration, hook_id=HOOK_ID, policy_version=3, host_id='codex', registration_path=str(config), runtime_path=str(root / (HOOK_ID + '.py')), runtime_sha256=hashes[HOOK_ID + '.py'], bundle_sha256=bundle, implementation_files=hashes, pinned_runtime_path=str(pin / (HOOK_ID + '.py')), skill_path=str(source / 'SKILL.md'), events=events, registration='updated_preserving_enable_settings', full_hard_gate_verified=False, runtime_update_policy='immutable_bundle_with_logical_runtime_paths')
+    report['binding_paths'] = binding_paths
     if changed:
         report.update(trust='requires_user_review_after_change', host_probe='pending_after_reenable_and_trust', registered_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
         for key in ['host_probe_evidence', 'user_review_evidence', 'host_probe_verified_at']: report.pop(key, None)

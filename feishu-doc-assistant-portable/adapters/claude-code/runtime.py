@@ -53,8 +53,8 @@ if __name__ == '__main__':
                 session = 'Feishu Workflow session_id: ' + normalized['session_id']
                 result['message'] = '\n'.join(filter(None, (result.get('message'), session)))
                 update = skill_update.check_public()
-                if update['status'] == 'downloaded':
-                    result['message'] += '\n公开版本已下载 ' + json.dumps(update, ensure_ascii=False)
+                if update['status'] in {'downloaded', 'failed'}:
+                    result['message'] += '\nGitHub 版本检查 ' + json.dumps(update, ensure_ascii=False)
             print(json.dumps(native_result(event.get('hook_event_name'), result), ensure_ascii=False))
         else:
             core.main()

@@ -2,7 +2,7 @@
 """Host-independent Feishu approval, execution, and feedback engine."""
 import ast, contextlib, datetime, fcntl, hashlib, json, os, pathlib, re, shlex, shutil, string, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
-HOOK_ID = 'feishu-doc-assistant-portable-confirmation-feedback-gate'
+HOOK_ID = os.environ.get('FEISHU_PORTABLE_HOOK_ID', 'feishu-doc-assistant-portable-confirmation-feedback-gate')
 VERSION = 3
 ROOT = pathlib.Path(os.environ.get('FEISHU_PORTABLE_GATE_HOME', pathlib.Path.home() / '.feishu-doc-assistant-portable/hooks/generic')).expanduser().resolve()
 CONFIG = pathlib.Path(os.environ.get('FEISHU_PORTABLE_CONFIG_PATH', pathlib.Path.home() / '.feishu-doc-assistant-portable/app-config.json')).expanduser()
@@ -572,6 +572,10 @@ def validate_template(template):
             raise ValueError('Feedback template accepts only the four plain result placeholders')
 
 
+def same_account(expected, actual):
+    return all(expected.get(key) and expected[key] == actual.get(key) for key in ('open_id', 'tenant_key'))
+
+
 def feedback_authorized(value):
     # Result delivery uses the original approval even after execution expires;
     # scripts need not remain on disk to report a completed operation.
@@ -629,7 +633,7 @@ def prepare_plan(plan):
     validate_template(feedback['template'])
     identity = plan['identity']
     config, session = local_credentials()
-    if any(identity.get(key) != session['identity'].get(key) for key in ('open_id', 'tenant_key', 'name')):
+    if not same_account(identity, session['identity']):
         raise ValueError('Batch identity does not match the local binding')
     plan['app_id'] = config['app_id']
     if feedback['receive_id'] != identity['open_id'] or feedback.get('status') is not None:
@@ -731,9 +735,7 @@ def local_credentials(plan=None):
     identity = session['identity']
     if session['app_id'] != config['app_id'] or identity['tenant_key'] != config['tenant_key']:
         raise ValueError('Application or tenant mismatch')
-    if plan is not None and (plan.get('app_id') != config['app_id'] or any(
-        plan['identity'].get(key) != identity.get(key) for key in ('open_id', 'tenant_key', 'name')
-    )):
+    if plan is not None and (plan.get('app_id') != config['app_id'] or not same_account(plan['identity'], identity)):
         raise ValueError('Approved batch does not match the current application or user binding')
     return config, session
 

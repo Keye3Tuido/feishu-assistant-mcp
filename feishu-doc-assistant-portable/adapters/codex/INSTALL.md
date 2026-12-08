@@ -2,9 +2,11 @@
 
 本目录仅处理 Codex 的事件和配置。共用规则、批次、API 和反馈逻辑位于 `scripts/`，不依赖 Codex 技能目录。
 
-解压后将整个 `feishu-doc-assistant-portable` 目录放到本机 Codex 技能目录，默认可放在 `~/.codex/skills/`。新开会话加载 [SKILL.md](../../SKILL.md)，按其中的首次绑定说明配置应用和用户身份。只需搜索和读取时可直接使用已获授权的 API。
+解压后将包中的技能目录安装为 `~/.codex/skills/feishu-workflow`。新开会话加载 [SKILL.md](../../SKILL.md)，按其中的首次绑定说明配置应用和用户身份。只需搜索和读取时可直接使用已获授权的 API。
 
 以绝对 Python 路径运行本目录的 `install.py --hook-config <Codex实际hooks.json绝对路径>`；可用 `--runtime-dir <绝对路径>` 指定安装目录，默认 `~/.feishu-doc-assistant-portable/hooks/codex`。安装器根据自身位置寻找技能文件，不要求技能安装在 `.codex/skills`。
+
+从旧的企业绑定版迁移时，使用 `--replace-bound-hook`，同时指定该安装现有的 `--runtime-dir`、`--config` 和 `--session`。安装器沿用原 Hook ID 和批次目录，并启用 GitHub 更新检查。私有旧版备份如需继续使用，请保留在原位置，供回滚时读取。在 Codex 审阅新版 Hook 后，再停用原技能入口。
 
 安装器将 `runtime.py`、`skill_update.py` 和通用核心复制到独立安装目录，并把完整代码的摘要固定到不可变版本目录。原生注册器核验全部文件后加载，保留旧版本以兼容宿主缓存；重复安装相同版本保留现有信任与探针记录。实现变化后重新请求宿主审阅，保留现有启停设置及其他配置。
 

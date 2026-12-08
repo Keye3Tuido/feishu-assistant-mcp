@@ -29,6 +29,10 @@ def report_error():
         raise ToolError(str(error)) from error
 
 
+def batch_already_handled(value):
+    return value['status'] in {'running', 'business_done', 'business_unknown', gate.RECOVERY} | gate.TERMINAL
+
+
 @mcp.tool(annotations=READ)
 def binding_status(verify: bool = False) -> dict:
     """Check local binding; verify also checks user identity and app token without sending a message."""
@@ -125,11 +129,17 @@ def apply_delivery(session_id: str, batch_id: str) -> dict:
     """Apply a delivery only after the user's real host turn confirmed the preview."""
     with report_error():
         value, _ = delivery.load_batch(session_id, batch_id)
-        if value['status'] in {'running', 'business_done', 'business_unknown', gate.RECOVERY} | gate.TERMINAL:
+        if batch_already_handled(value):
             return gate.summary(value)
         if value['status'] != 'approved':
             raise ValueError('Batch is not approved. Copy the current preview confirmation into this host session.')
-        return gate.run(batch_id)
+        try:
+            return gate.run(batch_id)
+        except ValueError:
+            current, _ = delivery.load_batch(session_id, batch_id)
+            if batch_already_handled(current):
+                return gate.summary(current)
+            raise
 
 
 @mcp.tool(annotations=READ)
