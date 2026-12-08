@@ -18,7 +18,7 @@
     "enabled": true,
     "backup_url": "<自有飞书文档或知识库链接>",
     "backup_mode": "attached_skill_zip",
-    "attachment_name": "feishu-doc-assistant-portable.zip"
+    "attachment_name": "feishu-workflow.zip"
   }
 }
 ```
@@ -29,7 +29,9 @@
 
 ## 标准备份
 
-附件为 ZIP，所有文件位于 `feishu-doc-assistant-portable/`，包括 `SKILL.md`、`VERSION` 和 `manifest.json`。清单含 `skill: "feishu-doc-assistant-portable"`、`layout_version: 1` 和 `files`；`files` 将相对路径映射到文件的 SHA-256。
+附件为 ZIP，所有文件位于 `feishu-workflow/`，包括 `SKILL.md`、`VERSION` 和 `manifest.json`。清单含 `skill: "feishu-workflow"`、`layout_version: 1` 和 `files`；`files` 将相对路径映射到文件的 SHA-256。
+
+旧的自有备份仍可读取。已配置的附件名优先。未指定时先查找 `feishu-workflow.zip`，缺失时再查找旧名 `feishu-doc-assistant-portable.zip`。
 
 更新器解析固定飞书链接，读取完整文档块分页，按附件名定位唯一附件。下载后检查 ZIP 完整性、重复项、安全路径和文件摘要，并要求清单包含技能入口、配置模板、全部业务参考、通用执行器、更新脚本及两套宿主适配。版本来自 `VERSION`，按 `主版本.次版本.修订版本` 比较，仅远端更高时更新。
 

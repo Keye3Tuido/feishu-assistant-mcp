@@ -20,7 +20,9 @@ VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
 ALLOWED_HOSTS = {'feishu.cn', 'larksuite.com'}
 PUBLIC_RELEASES = 'https://github.com/Keye3Tuido/feishu-workflow-mcp/releases'
 PUBLIC_API = 'https://api.github.com/repos/Keye3Tuido/feishu-workflow-mcp/releases/latest'
-PUBLIC_ASSET = 'feishu-doc-assistant-portable.zip'
+PACKAGE_SKILL = 'feishu-workflow'
+LEGACY_PACKAGE_SKILL = 'feishu-doc-assistant-portable'
+PUBLIC_ASSET = PACKAGE_SKILL + '.zip'
 MAX_PACKAGE_BYTES = 4 * 1024 * 1024
 REQUIRED_FILES = {
     'SKILL.md', 'VERSION', 'assets/app-config.example.json',
@@ -114,7 +116,8 @@ def download(access: str, token: str) -> bytes:
         return response.read()
 
 
-def extract_package(payload: bytes, root: pathlib.Path, app_secret: str) -> tuple[pathlib.Path, str, list[str]]:
+def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
+                    allow_legacy: bool = True) -> tuple[pathlib.Path, str, list[str]]:
     stage = pathlib.Path(tempfile.mkdtemp(prefix='.feishu-skill-update-', dir=str(root.parent)))
     archive_path = stage / 'package.zip'
     archive_path.write_bytes(payload)
@@ -127,7 +130,10 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str) -> tupl
             names = set(archive.namelist())
             if len(names) != len(archive.namelist()):
                 raise ValueError('backup ZIP contains duplicate entries')
-            prefix = 'feishu-doc-assistant-portable/'
+            skill = PACKAGE_SKILL
+            if allow_legacy and skill + '/manifest.json' not in names:
+                skill = LEGACY_PACKAGE_SKILL
+            prefix = skill + '/'
             manifest_name = prefix + 'manifest.json'
             if manifest_name not in names:
                 raise ValueError('backup ZIP has no manifest.json')
@@ -135,7 +141,7 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str) -> tupl
                 raise ValueError('backup ZIP contains an unsafe path')
             manifest = json.loads(archive.read(manifest_name))
             files = manifest.get('files')
-            if manifest.get('skill') != 'feishu-doc-assistant-portable' or manifest.get('layout_version') != 1 or not isinstance(files, dict):
+            if manifest.get('skill') != skill or manifest.get('layout_version') != 1 or not isinstance(files, dict):
                 raise ValueError('backup manifest is invalid')
             missing = REQUIRED_FILES - files.keys()
             if missing:
@@ -231,7 +237,7 @@ def check_public(skill_root=None, cache_home=None):
                 payload = response.read(MAX_PACKAGE_BYTES + 1)
             if len(payload) > MAX_PACKAGE_BYTES or 'sha256:' + hashlib.sha256(payload).hexdigest() != expected:
                 raise ValueError('GitHub release ZIP does not match its advertised SHA-256')
-            stage, package_version, _ = extract_package(payload, archive_path, '')
+            stage, package_version, _ = extract_package(payload, archive_path, '', allow_legacy=False)
             try:
                 if package_version != remote:
                     raise ValueError('Release ZIP version does not match the GitHub tag')
@@ -281,12 +287,15 @@ def run_once(session_id: str, skill_root: pathlib.Path | None = None) -> dict:
                     app_config, session = gate_core.credentials()
                     access = session['tokens']['access_token']
                     document_id = document_id_from_url(url, access, gate_core)
-                    attachment_name = update.get('attachment_name', 'feishu-doc-assistant-portable.zip')
                     blocks = pages(gate_core, access, '/docx/v1/documents/' + document_id + '/blocks')
-                    matches = [x for x in blocks if x.get('block_type') == 23 and x.get('file', {}).get('name') == attachment_name]
-                    if len(matches) != 1 or not matches[0].get('file', {}).get('token'):
+                    attachments = [block['file'] for block in blocks if block.get('block_type') == 23 and block.get('file')]
+                    attachment_name = update.get('attachment_name')
+                    matches = [file for file in attachments if file.get('name') == (attachment_name or PUBLIC_ASSET)]
+                    if not matches and not attachment_name:
+                        matches = [file for file in attachments if file.get('name') == LEGACY_PACKAGE_SKILL + '.zip']
+                    if len(matches) != 1 or not matches[0].get('token'):
                         raise ValueError('backup attachment is missing or ambiguous')
-                    payload = download(access, matches[0]['file']['token'])
+                    payload = download(access, matches[0]['token'])
                     local_version = (root / 'VERSION').read_text().strip()
                     stage, remote_version, files = extract_package(payload, root, app_config.get('app_secret', ''))
                     try:

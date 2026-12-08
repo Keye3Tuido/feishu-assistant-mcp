@@ -76,4 +76,4 @@ description: 适用于已在本地绑定自有飞书应用的文档、知识库�
 - `adapters/<host>/`：宿主原生事件、阻断输出和安装注册。随包提供 Codex 和 Claude Code 适配。
 - `assets/app-config.example.json`：可分发配置模板。
 
-Hook 固定 ID 为 `feishu-doc-assistant-portable-confirmation-feedback-gate`，策略版本为 `3`。静态检查无法证明任意动态脚本及持久浏览器会话的全部行为，宿主启动失败或超时也可能放行；记录实际覆盖范围，不将其描述为不可绕过的安全隔离。
+Hook 固定 ID 为 `feishu-workflow-confirmation-feedback-gate`，策略版本为 `3`。静态检查无法证明任意动态脚本及持久浏览器会话的全部行为，宿主启动失败或超时也可能放行；记录实际覆盖范围，不将其描述为不可绕过的安全隔离。

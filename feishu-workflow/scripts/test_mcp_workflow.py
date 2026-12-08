@@ -26,7 +26,7 @@ import urllib.request
 
 def reply(req, timeout):
     if req.full_url == 'https://api.github.com/repos/Keye3Tuido/feishu-workflow-mcp/releases/latest':
-        return Reply({'tag_name': 'v1.5.1'})
+        return Reply({'tag_name': 'v1.5.2'})
     path = req.full_url.split('/open-apis', 1)[1]
     method = req.get_method()
     state_file = Path(os.environ['WORKFLOW_TEST_STATE'])
@@ -124,16 +124,33 @@ class MCPWorkflowTests(unittest.TestCase):
         self.assertEqual(json.loads(setup.stdout)['revision'], 7)
         hook_home = root / 'hooks'
         hook_config = root / 'hooks.json'
-        hook_id = 'feishu-doc-assistant-confirmation-feedback-gate'
+        hook_id = 'feishu-workflow-confirmation-feedback-gate'
+        old_hook_id = 'feishu-doc-assistant-confirmation-feedback-gate'
         hook_config.write_text(json.dumps({'hooks': {'UserPromptSubmit': [
-            {'hooks': [{'type': 'command', 'command': 'old-command', 'statusMessage': hook_id}]}
+            {'hooks': [{'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id, 'enabled': False}]},
+            {'hooks': [{'type': 'command', 'command': 'unrelated.py'}]},
         ]}}))
-        subprocess.run([sys.executable, str(installed / 'adapters/codex/install.py'), '--replace-bound-hook',
-                        '--hook-config', str(hook_config), '--runtime-dir', str(hook_home),
-                        '--config', str(config), '--session', str(session)], env=env, capture_output=True, check=True)
+        codex_install = [sys.executable, str(installed / 'adapters/codex/install.py'),
+                         '--hook-config', str(hook_config), '--runtime-dir', str(hook_home)]
+        refused = subprocess.run(codex_install, env=env, capture_output=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(old_hook_id, hook_config.read_text())
+        state_dir = hook_home / 'state'
+        state_dir.mkdir(parents=True)
+        marker = state_dir / 'migration-marker'
+        marker.write_text('preserve me')
+        subprocess.run(codex_install + ['--replace-bound-hook', '--config', str(config), '--session', str(session)],
+                       env=env, capture_output=True, check=True)
+        repeat = subprocess.run(codex_install, env=env, capture_output=True, text=True, check=True)
+        self.assertFalse(json.loads(repeat.stdout)['changed'])
+        self.assertEqual(marker.read_text(), 'preserve me')
         handlers = json.loads(hook_config.read_text())['hooks']
-        self.assertEqual(len(handlers['UserPromptSubmit']), 1)
-        self.assertEqual(handlers['UserPromptSubmit'][0]['hooks'][0]['statusMessage'], hook_id)
+        self.assertEqual(len(handlers['UserPromptSubmit']), 2)
+        self.assertFalse(handlers['UserPromptSubmit'][0]['hooks'][0]['enabled'])
+        self.assertEqual(handlers['UserPromptSubmit'][1]['hooks'][0]['command'], 'unrelated.py')
+        for groups in handlers.values():
+            self.assertEqual(groups[0]['hooks'][0]['statusMessage'], hook_id)
+            self.assertNotIn(old_hook_id, groups[0]['hooks'][0]['command'])
         request = root / 'read.json'
         request.write_text(json.dumps({'path': '/docx/v1/documents/doc1/raw_content'}))
         cli_env = {key: value for key, value in env.items() if not key.startswith('FEISHU_PORTABLE_')}
@@ -158,11 +175,25 @@ class MCPWorkflowTests(unittest.TestCase):
 
         claude_home = root / 'claude-hooks'
         claude_config = root / 'claude.json'
-        subprocess.run([sys.executable, str(installed / 'adapters/claude-code/install.py'),
-                        '--hook-config', str(claude_config), '--runtime-dir', str(claude_home)],
+        claude_config.write_text(json.dumps({'hooks': {'SessionStart': [{'hooks': [
+            {'type': 'command', 'command': 'python /tmp/' + old_hook_id + '.py'},
+            {'type': 'command', 'command': 'unrelated.py'},
+        ]}]}}))
+        claude_install = [sys.executable, str(installed / 'adapters/claude-code/install.py'),
+                          '--hook-config', str(claude_config), '--runtime-dir', str(claude_home)]
+        self.assertNotEqual(subprocess.run(claude_install, env=env, capture_output=True).returncode, 0)
+        subprocess.run(claude_install + ['--config', str(config), '--session', str(session)],
                        env=env, capture_output=True, check=True)
+        repeat = subprocess.run(claude_install, env=env, capture_output=True, text=True, check=True)
+        self.assertFalse(json.loads(repeat.stdout)['changed'])
         claude_handlers = json.loads(claude_config.read_text())['hooks']
         command = claude_handlers['SessionStart'][0]['hooks'][0]['command']
+        self.assertIn(hook_id + '.py', command)
+        self.assertEqual(claude_handlers['SessionStart'][0]['hooks'][1]['command'], 'unrelated.py')
+        self.assertTrue((claude_home / (hook_id + '.py')).is_file())
+        claude_read = subprocess.run([sys.executable, str(claude_home / (hook_id + '.py')), 'read', str(request)],
+                                     env=cli_env, capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(claude_read.stdout)['data']['content'], 'old')
         claude_start = subprocess.run(shlex.split(command), input=json.dumps({
             'hook_event_name': 'SessionStart', 'session_id': 'claude-session',
         }), env=env, capture_output=True, text=True, check=True)

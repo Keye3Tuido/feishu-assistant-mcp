@@ -2,7 +2,7 @@
 """Host-independent Feishu approval, execution, and feedback engine."""
 import ast, contextlib, datetime, fcntl, hashlib, json, os, pathlib, re, shlex, shutil, string, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
-HOOK_ID = os.environ.get('FEISHU_PORTABLE_HOOK_ID', 'feishu-doc-assistant-portable-confirmation-feedback-gate')
+HOOK_ID = os.environ.get('FEISHU_PORTABLE_HOOK_ID', 'feishu-workflow-confirmation-feedback-gate')
 VERSION = 3
 ROOT = pathlib.Path(os.environ.get('FEISHU_PORTABLE_GATE_HOME', pathlib.Path.home() / '.feishu-doc-assistant-portable/hooks/generic')).expanduser().resolve()
 CONFIG = pathlib.Path(os.environ.get('FEISHU_PORTABLE_CONFIG_PATH', pathlib.Path.home() / '.feishu-doc-assistant-portable/app-config.json')).expanduser()

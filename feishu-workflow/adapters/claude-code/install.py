@@ -3,7 +3,9 @@
 from pathlib import Path
 import argparse, datetime, hashlib, json, os, shlex, sys
 
-HOOK_ID = 'feishu-doc-assistant-portable-confirmation-feedback-gate'
+HOOK_ID = 'feishu-workflow-confirmation-feedback-gate'
+OLD_BOUND_ID = 'feishu-doc-assistant-confirmation-feedback-gate'
+MANAGED_IDS = (HOOK_ID, 'feishu-doc-assistant-portable-confirmation-feedback-gate', OLD_BOUND_ID)
 EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']
 
 def save(path, value):
@@ -12,13 +14,15 @@ def save(path, value):
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
     os.replace(temporary, path)
 
-def mine(handler):
-    return HOOK_ID in handler.get('command', '')
+def mine(handler, ids=MANAGED_IDS):
+    return any(hook_id + '.py' in handler.get('command', '') for hook_id in ids)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--hook-config', type=Path, required=True, help='Claude Code settings.json path')
     parser.add_argument('--runtime-dir', type=Path, default=Path.home() / '.feishu-doc-assistant-portable/hooks/claude-code')
+    parser.add_argument('--config', type=Path, help='Private application configuration shared with MCP')
+    parser.add_argument('--session', type=Path, help='Private OAuth session shared with MCP')
     parser.add_argument('--remove', action='store_true', help='Remove only this gate registration from the settings file')
     args = parser.parse_args()
     root = args.runtime_dir.expanduser().resolve(); config = args.hook_config.expanduser().resolve()
@@ -37,6 +41,20 @@ def main():
         backup = root / ('settings.before-remove-' + stamp + '.json'); backup.write_bytes(config.read_bytes()); backup.chmod(0o600)
         save(config, prior)
         print(json.dumps({'removed': True, 'backup': str(backup)}, ensure_ascii=False)); return
+    report_path = root / 'installation.json'
+    previous = json.loads(report_path.read_text()) if report_path.exists() else {}
+    if previous.get('registration_path') != str(config):
+        previous = {}
+    legacy_bound = any(mine(handler, (OLD_BOUND_ID,))
+                       for event in EVENTS for group in prior.get('hooks', {}).get(event, [])
+                       for handler in group.get('hooks', []))
+    if legacy_bound and not (args.config and args.session):
+        parser.error('Migrating a bound Hook requires both private binding paths and the existing runtime directory')
+    binding_paths = dict(previous.get('binding_paths', {}))
+    binding_paths.update({key: str(path.expanduser().resolve())
+                          for key, path in [('FEISHU_PORTABLE_CONFIG_PATH', args.config), ('FEISHU_PORTABLE_SESSION_PATH', args.session)]
+                          if path is not None})
+    public_only = legacy_bound or previous.get('public_only', False)
     files = {HOOK_ID + '.py': (source / 'adapters/claude-code/runtime.py').read_bytes(), 'gate_core.py': (source / 'scripts/gate_core.py').read_bytes(), 'skill_update.py': (source / 'scripts/skill_update.py').read_bytes()}
     for name, body in files.items(): compile(body, name, 'exec')
     hashes = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
@@ -64,6 +82,9 @@ def main():
         ' if any(hashlib.sha256(code[name]).hexdigest()!=expected[name] for name in expected): raise ValueError("Hook implementation checksum mismatch")',
         ' os.environ["FEISHU_PORTABLE_GATE_HOME"]=str(root)',
         ' os.environ["FEISHU_PORTABLE_SKILL_ROOT"]=' + repr(str(source)),
+        ' os.environ["FEISHU_PORTABLE_HOOK_ID"]=' + repr(HOOK_ID),
+        *(' os.environ[' + repr(key) + ']=' + repr(path) for key, path in binding_paths.items()),
+        *([' os.environ["FEISHU_PORTABLE_PUBLIC_ONLY"]="1"'] if public_only else []),
         ' sys.path.insert(0,str(root))',
         ' core=types.ModuleType("gate_core");core.__file__=str(root/"gate_core.py");sys.modules["gate_core"]=core',
         ' exec(compile(code["gate_core.py"],core.__file__,"exec"),core.__dict__)',
@@ -103,8 +124,9 @@ def main():
     report = {'hook_id': HOOK_ID, 'policy_version': 3, 'host_id': 'claude-code', 'registration_path': str(config), 'runtime_path': str(root / (HOOK_ID + '.py')),
               'bundle_sha256': bundle, 'implementation_files': hashes, 'pinned_runtime_path': str(pin / (HOOK_ID + '.py')), 'skill_path': str(source / 'SKILL.md'),
               'events': EVENTS, 'interpreter': str(Path(sys.executable).resolve()), 'registered_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              'trust': 'requires_user_review_in_new_session', 'host_probe': 'pending_new_session', 'full_hard_gate_verified': False}
-    save(root / 'installation.json', report)
+              'trust': 'requires_user_review_in_new_session', 'host_probe': 'pending_new_session', 'full_hard_gate_verified': False,
+              'binding_paths': binding_paths, 'public_only': public_only}
+    save(report_path, report)
     print(json.dumps({'hook_id': HOOK_ID, 'bundle_sha256': bundle, 'changed': changed, 'registration_path': str(config), 'entry': str(root / (HOOK_ID + '.py'))}, ensure_ascii=False))
 
 if __name__ == '__main__': main()

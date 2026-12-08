@@ -120,10 +120,10 @@ class BackupTests(unittest.TestCase):
         from unittest.mock import patch
         files = {name: b'fixture' for name in update.REQUIRED_FILES}
         files['VERSION'] = b'99.0.0'
-        manifest = {'skill': 'feishu-doc-assistant-portable', 'layout_version': 1, 'files': {
+        manifest = {'skill': 'feishu-workflow', 'layout_version': 1, 'files': {
             name: hashlib.sha256(body).hexdigest() for name, body in files.items()
         }}
-        prefix = 'feishu-doc-assistant-portable/'
+        prefix = 'feishu-workflow/'
         zipped = io.BytesIO()
         with zipfile.ZipFile(zipped, 'w') as package:
             for name, body in files.items():
@@ -162,3 +162,5 @@ class BackupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, 'required'):
                 update.extract_package(payload.getvalue(), Path(directory) / 'installed', '')
+            with self.assertRaisesRegex(ValueError, 'no manifest'):
+                update.extract_package(payload.getvalue(), Path(directory) / 'installed', '', allow_legacy=False)
