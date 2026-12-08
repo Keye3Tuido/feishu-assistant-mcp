@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -15,6 +16,8 @@ import urllib.parse
 import urllib.error
 import urllib.request
 import zipfile
+
+from app_binding import PRIVATE_BINDING, parse_private_binding, private_binding, read_private_json
 
 VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
 ALLOWED_HOSTS = {'feishu.cn', 'larksuite.com'}
@@ -115,12 +118,13 @@ def download(access: str, token: str) -> bytes:
         return response.read()
 
 
-def extract_package(payload: bytes, root: pathlib.Path, app_secret: str) -> tuple[pathlib.Path, str, list[str]]:
+def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
+                    expected_binding=None) -> tuple[pathlib.Path, str, list[str]]:
+    if len(payload) > MAX_PACKAGE_BYTES:
+        raise ValueError('backup ZIP is too large')
     stage = pathlib.Path(tempfile.mkdtemp(prefix='.feishu-skill-update-', dir=str(root.parent)))
-    archive_path = stage / 'package.zip'
-    archive_path.write_bytes(payload)
     try:
-        with zipfile.ZipFile(archive_path) as archive:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             if len(archive.infolist()) > 150 or sum(info.file_size for info in archive.infolist()) > 8 * MAX_PACKAGE_BYTES:
                 raise ValueError('backup ZIP is too large')
             if archive.testzip() is not None:
@@ -145,28 +149,77 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str) -> tupl
             expected_names = {prefix + name for name in files} | {manifest_name}
             if names != expected_names:
                 raise ValueError('backup manifest and ZIP file list differ')
+            if PRIVATE_BINDING in files:
+                if expected_binding is None:
+                    raise ValueError('public ZIP contains a private binding')
+                if 'scripts/app_binding.py' not in files:
+                    raise ValueError('private ZIP is missing the binding validator')
+            installed = []
             for name, expected in files.items():
-                if not safe_member(name) or not maintained_file(name) or not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
+                if (not safe_member(name) or not (maintained_file(name) or name == PRIVATE_BINDING)
+                        or not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected)):
                     raise ValueError('backup manifest contains an unsafe file entry')
                 body = archive.read(prefix + name)
                 if hashlib.sha256(body).hexdigest() != expected:
                     raise ValueError('backup file digest mismatch: ' + name)
+                if name == PRIVATE_BINDING:
+                    if parse_private_binding(body) != private_binding(expected_binding):
+                        raise ValueError('private ZIP binding does not match the local application credentials')
+                    continue
                 if app_secret and app_secret.encode() in body:
                     raise ValueError('backup contains app_secret')
                 target = stage / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(body)
+                installed.append(name)
             remote_version = (stage / 'VERSION').read_text().strip()
             if (stage / 'SKILL.md').read_bytes() == b'':
                 raise ValueError('backup SKILL.md is empty')
-            # The archive is an input to extraction, not part of the installed
-            # skill. Leaving it in the staged directory would make every
-            # successful update silently install a second copy of the backup.
-            archive_path.unlink(missing_ok=True)
-            return stage, remote_version, sorted(files)
+            return stage, remote_version, sorted(installed)
     except Exception:
         shutil.rmtree(stage, ignore_errors=True)
         raise
+
+
+def build_private_package(source: pathlib.Path, config_file: pathlib.Path, output: pathlib.Path) -> dict:
+    """Create and verify a recipient ZIP using only the application's local binding."""
+    source = source.resolve()
+    if source in output.resolve().parents or (source / PRIVATE_BINDING).exists():
+        raise ValueError('build from a skill without embedded credentials and save outside its directory')
+    binding = private_binding(json.loads(read_private_json(config_file)))
+    files = {}
+    for path in sorted(source.rglob('*')):
+        name = path.relative_to(source).as_posix()
+        if not maintained_file(name):
+            continue
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('skill package source must contain regular files: ' + name)
+        files[name] = path.read_bytes()
+    files[PRIVATE_BINDING] = json.dumps(binding, ensure_ascii=False, indent=2).encode()
+    manifest = {'skill': PACKAGE_SKILL, 'layout_version': 1, 'files': {
+        name: hashlib.sha256(body).hexdigest() for name, body in files.items()
+    }}
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, body in files.items():
+            entry = zipfile.ZipInfo(PACKAGE_SKILL + '/' + name)
+            entry.create_system = 3
+            entry.external_attr = (0o100600 if name == PRIVATE_BINDING else 0o100644) << 16
+            archive.writestr(entry, body, compress_type=zipfile.ZIP_DEFLATED)
+        archive.writestr(PACKAGE_SKILL + '/manifest.json', json.dumps(manifest, indent=2))
+    payload = package.getvalue()
+    stage, package_version, _ = extract_package(payload, output, binding['app_secret'],
+                                                expected_binding=binding)
+    try:
+        version(package_version)
+        with tempfile.NamedTemporaryFile(dir=output.parent, prefix='.feishu-private-zip-') as temporary:
+            temporary.write(payload)
+            temporary.flush()
+            os.link(temporary.name, output)
+    finally:
+        shutil.rmtree(stage)
+    return {'status': 'built', 'version': package_version, 'archive': str(output),
+            'sha256': hashlib.sha256(payload).hexdigest(), 'files': len(files)}
 
 
 def public_response(url):
@@ -290,7 +343,9 @@ def run_once(session_id: str, skill_root: pathlib.Path | None = None) -> dict:
                         raise ValueError('backup attachment is missing or ambiguous')
                     payload = download(access, matches[0]['token'])
                     local_version = (root / 'VERSION').read_text().strip()
-                    stage, remote_version, files = extract_package(payload, root, app_config.get('app_secret', ''))
+                    stage, remote_version, files = extract_package(
+                        payload, root, app_config.get('app_secret', ''), expected_binding=app_config,
+                    )
                     try:
                         if version(remote_version) <= version(local_version):
                             result.update(status='latest', local_version=local_version, remote_version=remote_version)
@@ -326,9 +381,18 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--session-id')
     mode.add_argument('--check-public', action='store_true')
+    mode.add_argument('--build-private', type=pathlib.Path, metavar='ZIP')
     parser.add_argument('--skill-root', type=pathlib.Path)
     args = parser.parse_args()
-    result = check_public(args.skill_root) if args.check_public else run_once(args.session_id, args.skill_root)
+    if args.build_private:
+        try:
+            result = build_private_package(
+                args.skill_root or pathlib.Path(__file__).resolve().parents[1], config_path(), args.build_private.expanduser(),
+            )
+        except (OSError, ValueError, TypeError, zipfile.BadZipFile) as error:
+            result = {'status': 'failed', 'error': str(error) if type(error) is ValueError else type(error).__name__}
+    else:
+        result = check_public(args.skill_root) if args.check_public else run_once(args.session_id, args.skill_root)
     print(json.dumps(result, ensure_ascii=False))
-    if args.check_public and result['status'] == 'failed':
+    if (args.check_public or args.build_private) and result['status'] == 'failed':
         raise SystemExit(1)

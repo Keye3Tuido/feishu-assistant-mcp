@@ -37,7 +37,22 @@
 
 更新器解析固定飞书链接，读取完整文档块分页，按附件名定位唯一附件。下载后检查 ZIP 完整性、重复项、安全路径和文件摘要，并要求清单包含技能入口、配置模板、全部业务参考、通用执行器、更新脚本及两套宿主适配。版本来自 `VERSION`，按 `主版本.次版本.修订版本` 比较，仅远端更高时更新。
 
-维护范围包括 `SKILL.md`、`VERSION`、`references/*.md`、`scripts/*.py`、`adapters/codex/` 和 `adapters/claude-code/` 中的适配器与 `INSTALL.md`，以及 `assets/app-config.example.json`。真实配置、令牌、会话、用户文件和宿主注册配置禁止写入备份。其他布局由 AI 先核查，不能为通过校验临时放宽脚本限制。
+维护范围包括 `SKILL.md`、`VERSION`、`references/*.md`、`scripts/*.py`、`adapters/codex/` 和 `adapters/claude-code/` 中的适配器与 `INSTALL.md`，以及 `assets/app-config.example.json`。完整的本机配置、令牌、会话、用户文件和宿主注册配置留在本机。公开包只允许上述维护文件。
+
+### 生成已绑定的私有安装包
+
+在技能目录运行，输出位置应为 Git 工作区外的私有目录：
+
+```bash
+mkdir -p -m 700 "$HOME/.feishu-assistant/private-export"
+python3 scripts/skill_update.py --build-private "$HOME/.feishu-assistant/private-export/feishu-assistant.zip"
+```
+
+打包器读取本机 `app-config.json`，只将 App ID、App Secret、企业标识和 OAuth 回调地址写入清单覆盖的 `assets/private-binding.json`。输出权限为 `600`，已存在的 ZIP 会保留。接收者按[私有包授权步骤](auth.md#使用已绑定的私有安装包)使用本人飞书账号授权。
+
+能下载此包的人可以读取 App Secret 并以该应用身份取令牌，因此只在限定到可信接收者的范围内交付。将包写入飞书前，回读目标的链接和成员权限并在批次预览中说明。
+
+飞书备份更新器从 2.0.1 起接受此文件，先核对摘要，再核对本机 App ID、App Secret、企业标识和回调地址。通过后仅安装技能维护文件，运行时继续使用本机凭证。2.0.0 或更早使用者先手动安装新版技能或公开包，再使用带绑定的飞书备份。同版本可校验，但自动更新只从更高版本安装。
 
 ## AI 接管与结果
 

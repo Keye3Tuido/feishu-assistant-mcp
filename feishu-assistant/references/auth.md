@@ -7,7 +7,20 @@
 3. 在「权限管理」开通应用身份权限 `im:message:send_as_bot`，供机器人发送回执。按需开通用户身份权限。只读试用可从 `docx:document:readonly` 和 `offline_access` 开始，项目交付同步需 `docx:document`，双源检索需 `search:docs:read` 和 `search:message`。在「安全设置」把 `http://127.0.0.1:8789/callback` 加为 OAuth 重定向 URL。
 4. 在「版本管理与发布」创建版本，将使用者加入可用范围，提交发布。若企业需要管理员审批，等审批通过并确认版本已生效。新增机器人能力或后台权限后，也要发布新应用版本。
 
-### 绑定到本机技能
+### 使用已绑定的私有安装包
+
+解压私有 ZIP 并安装技能后，在技能目录运行：
+
+```bash
+chmod 600 assets/private-binding.json
+python3 scripts/authorize.py
+```
+
+在打开的飞书页面选择目标企业中的本人账号并同意授权。脚本核验企业后将预置的 App ID 和 App Secret 写入本机私有配置，并单独保存该用户的 OAuth 会话。默认申请下文列出的用户权限，可用 `--scope` 指定所需范围。应用须已发布且本人须在可用范围内。若机器上已有其他应用配置或用户会话，使用全新的 `FEISHU_ASSISTANT_CONFIG_PATH` 与 `FEISHU_ASSISTANT_SESSION_PATH`，把同一对路径传给 MCP 和 Hook 安装入口。
+
+授权成功后可用 `binding_status(verify=true)` 核验。私有 ZIP 和解压出的绑定文件都含有 App Secret，请按应用凭证保管。
+
+### 使用 GitHub 公开包绑定自有应用
 
 在解压后的技能目录运行以下命令。首次安装时复制模板，已有私有配置时直接编辑现有文件。
 

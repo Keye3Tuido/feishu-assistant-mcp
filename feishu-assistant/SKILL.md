@@ -11,7 +11,7 @@ description: 适用于已在本地绑定自有飞书应用的文档、知识库�
 
 Claude Code 加载技能时可解析当前会话 ID `${CLAUDE_SESSION_ID}`。Codex 使用当前 `CODEX_THREAD_ID`。进行批次操作时，以当前宿主解析出的真实 ID 为准。
 
-首次使用按[应用与授权](references/auth.md)配置自有企业的飞书自建应用，完成本人 OAuth，并核对登录企业与应用身份。真实配置默认放在 `~/.feishu-assistant/app-config.json`。执行飞书写入、业务发信或自动完成反馈前，按[宿主接入](references/host-integration.md)安装并核验对应的原生 Hook。
+首次使用按[应用与授权](references/auth.md)完成本人 OAuth。已绑定的私有安装包预置 App ID、App Secret 和企业标识，运行 `python3 scripts/authorize.py` 后在飞书页面授权即可。GitHub 公开包通过本机配置绑定自有应用。执行飞书写入或机器人发信前，按[宿主接入](references/host-integration.md)安装并核验原生 Hook。
 
 使用本地 MCP 或项目交付同步时按[工作流指南](references/workflow.md)安装及绑定项目。
 
@@ -69,7 +69,7 @@ Claude Code 加载技能时可解析当前会话 ID `${CLAUDE_SESSION_ID}`。Cod
 - 探针命令被执行时，先核对解释器、入口路径、工具包装和真实宿主事件；仅报告已证实的拦截范围，不能将单次漏拦截直接等同于 Hook 未启用。包装调用的支持范围见对应宿主适配说明。
 - 发信使用已核实的收信人及同应用 `open_id`，末尾真实 @ 本次操作用户并署明由机器人代发；署名纳入完整预览。单聊不用本人和同事之间的 `chat_id` 代替机器人收信目标。
 - 写入结果未知时先回查，禁止盲目重试。执行后核验内容、位置和权限，保存逐项结果及回执，发送同批次已获批的完成反馈。反馈成功不代表业务成功，失败、部分完成和未知须分别说明。
-- 密钥、令牌和会话仅保存在本机私有配置或宿主凭据存储；分发与备份只含配置模板，不携带真实凭据或运行状态。
+- 公开包使用配置模板。仅向可信接收者交付含 App Secret 的[私有包](references/update.md#生成已绑定的私有安装包)。OAuth 令牌、会话及宿主状态保存在本机。
 
 ## 目录与使用
 

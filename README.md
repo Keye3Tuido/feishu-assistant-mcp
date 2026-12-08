@@ -10,6 +10,8 @@
 
 可直接编辑 [SKILL.md 的本地约定](feishu-assistant/SKILL.md)来设置常用目录、机器人展示名和反馈样式。安装 MCP 时会接入宿主常驻规则，指导每次新会话检查并下载 GitHub 新版。也可在 MCP 中主动检查并下载。自有飞书备份可单独配置。
 
+企业内已有机器人时，可以[生成已绑定的私有 ZIP](feishu-assistant/references/update.md#生成已绑定的私有安装包)。接收者安装后用自己的飞书账号授权，无需另填 App Secret。
+
 ## 本地 MCP 和项目交付同步
 
 用一条命令把 `feishu-assistant` 注册到 Codex 或 Claude Code，复用本机已授权的用户和机器人。可分页搜索文档及聊天、读取 Docx，并把有依据的交付结果同步到项目绑定的专用段落。每次写入和机器人回执使用同一批次的可复制确认。[MCP 安装和工作流指南](feishu-assistant/references/workflow.md)
