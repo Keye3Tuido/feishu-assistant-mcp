@@ -8,6 +8,7 @@ source = HERE if (HERE / 'gate_core.py').is_file() else HERE.parents[1] / 'scrip
 sys.path.insert(0, str(source))
 sys.path.insert(0, str(HERE))
 import gate_core as core
+import skill_update
 core.ENTRYPOINT = Path(__file__).resolve()
 EVENTS = {'SessionStart': 'session_start', 'UserPromptSubmit': 'user_message', 'PreToolUse': 'before_tool', 'PostToolUse': 'after_tool', 'Stop': 'session_end'}
 # 宿主注入的后台通知和系统提示不是用户输入，不能登记确认。
@@ -48,6 +49,12 @@ if __name__ == '__main__':
             event = json.load(sys.stdin)
             normalized = native_event(event)
             result = core.process_event(normalized)
+            if normalized['event'] == 'session_start' and normalized.get('session_id'):
+                session = 'Feishu Workflow session_id: ' + normalized['session_id']
+                result['message'] = '\n'.join(filter(None, (result.get('message'), session)))
+                update = skill_update.check_public()
+                if update['status'] == 'downloaded':
+                    result['message'] += '\n公开版本已下载 ' + json.dumps(update, ensure_ascii=False)
             print(json.dumps(native_result(event.get('hook_event_name'), result), ensure_ascii=False))
         else:
             core.main()

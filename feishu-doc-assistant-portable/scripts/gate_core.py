@@ -522,7 +522,7 @@ def save(path, value):
 
 @contextlib.contextmanager
 def locked():
-    RUNTIME.mkdir(mode=0o700, exist_ok=True)
+    RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (RUNTIME / 'gate.lock').open('a') as handle:
         os.chmod(handle.name, 0o600)
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -583,7 +583,8 @@ def feedback_authorized(value):
         return (bool(plan.get('app_id')) and bool(value.get('approval', {}).get('turn_id')) and not value.get('cancel_requested') and
                 value.get('digest') == digest(plan) and
                 plan['feedback']['receive_id'] == identity['open_id'] and
-                signature in plan['feedback']['template'] and '发起人：' in plan['feedback']['template'])
+                signature.replace('{', '{{').replace('}', '}}') in plan['feedback']['template'] and
+                '发起人：' in plan['feedback']['template'])
     except (KeyError, TypeError, ValueError):
         return False
 
@@ -604,7 +605,10 @@ def intact(value):
 
 
 def prepare(path):
-    plan = json.loads(pathlib.Path(path).read_text())
+    return prepare_plan(json.loads(pathlib.Path(path).read_text()))
+
+
+def prepare_plan(plan):
     required = {'id', 'session_id', 'expires_at', 'preview', 'argv', 'files', 'result_path', 'identity', 'feedback'}
     if set(plan) - {'checkpointed'} != required or not plan['session_id'] or not plan['preview'].strip():
         raise ValueError('Plan requires these fields plus optional checkpointed: ' + ', '.join(sorted(required)))
@@ -631,7 +635,7 @@ def prepare(path):
     if feedback['receive_id'] != identity['open_id'] or feedback.get('status') is not None:
         raise ValueError('Feedback recipient must be the verified initiator')
     signature = '<at user_id="' + identity['open_id'] + '">' + identity['name'] + '</at>'
-    if signature not in feedback['template'] or '发起人：' not in feedback['template']:
+    if signature.replace('{', '{{').replace('}', '}}') not in feedback['template'] or '发起人：' not in feedback['template']:
         raise ValueError('Approved feedback must include the real initiator mention and signature')
     uuid.UUID(feedback['uuid'])
     value = {'plan': plan, 'digest': digest(plan), 'status': 'awaiting_confirmation', 'feedback_status': 'not_due'}
@@ -1095,6 +1099,19 @@ def hook(event):
     if name == 'before_tool':
         tool = event.get('tool_name', '')
         args = event.get('tool_input', {})
+        workflow_tool = re.fullmatch(r'mcp__feishu[-_]workflow__([a-z_]+)', tool)
+        if workflow_tool and workflow_tool[1] in {
+            'binding_status', 'check_updates', 'search_documents', 'search_messages', 'get_document',
+            'list_document_blocks', 'delivery_status', 'prepare_delivery', 'apply_delivery',
+            'reconcile_delivery', 'finalize_delivery', 'retry_delivery_feedback',
+        }:
+            if workflow_tool[1] in {
+                'prepare_delivery', 'apply_delivery', 'reconcile_delivery',
+                'finalize_delivery', 'retry_delivery_feedback',
+            } and (not isinstance(args, dict) or args.get('session_id') != sid):
+                return decision(name, '飞书工作流只能使用当前宿主会话。')
+            # The registered stdio server verifies approval before any remote mutation.
+            return {}
         if tool.lower() in {'exec', 'functions.exec'}:
             try:
                 calls = wrapped_tool_calls(args)

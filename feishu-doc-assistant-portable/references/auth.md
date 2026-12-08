@@ -1,11 +1,31 @@
 ## 应用与授权
 
-### 首次绑定
+### 创建并发布机器人
 
-1. 在飞书开放平台选择目标企业的自建应用，启用机器人能力，开通当前任务所需权限，添加 OAuth 重定向地址 `http://127.0.0.1:8789/callback`，发布应用。将需要使用机器人的用户纳入应用可用范围。该机器人与用户 OAuth 使用同一个应用。
-2. 将[配置模板](../assets/app-config.example.json)复制为 `~/.feishu-doc-assistant-portable/app-config.json`，文件权限设为仅本人可读写。用应用的 App ID 和 App Secret 填写 `app_id`、`app_secret`。`tenant_key` 填所绑定企业的标识，可从首次本人 OAuth 后的 `GET /authen/v1/user_info` 返回中取得。写入前请本人确认登录的是目标企业。自定义文件路径可设置 `FEISHU_PORTABLE_CONFIG_PATH`。
-3. 在当前对话列明目标企业、应用和所需权限，经用户确认后打开飞书授权页，由用户本人完成首次 OAuth。按下文核对 `state`、兑换令牌并回读 `user_info`。将验证过的 `app_id`、`identity.name/open_id/tenant_key`、`tokens.access_token/refresh_token/expires_at/scope` 和 `validated: true` 写入私有会话文件。首次绑定的结果在当前对话说明。完成绑定后，业务写入、发信及补授权按确认与回执规则办理。
-4. 用一次只读查询确认账号和企业。使用飞书写入与发信前，按[宿主接入](host-integration.md)安装并核验 Hook。业务消息及自动反馈通过此应用的机器人发送。
+1. 登录[飞书开发者后台](https://open.feishu.cn/app)，切到要绑定的企业。在「企业自建应用」中选择「创建企业自建应用」，填写应用名称、说明和图标。已有自建应用可直接进入详情。[官方创建与发布流程](https://open.feishu.cn/document/home/introduction-to-custom-app-development/self-built-application-development-process)
+2. 打开「添加应用能力」，添加「机器人」。到「凭证与基础信息」取得 App ID 和 App Secret。机器人和个人 OAuth 共用这个应用。
+3. 在「权限管理」开通应用身份权限 `im:message:send_as_bot`，供机器人发送回执。按需开通用户身份权限。只读试用可从 `docx:document:readonly` 和 `offline_access` 开始，项目交付同步需 `docx:document`，双源检索需 `search:docs:read` 和 `search:message`。在「安全设置」把 `http://127.0.0.1:8789/callback` 加为 OAuth 重定向 URL。
+4. 在「版本管理与发布」创建版本，将使用者加入可用范围，提交发布。若企业需要管理员审批，等审批通过并确认版本已生效。新增机器人能力或后台权限后，也要发布新应用版本。
+
+### 绑定到本机技能
+
+在解压后的技能目录运行以下命令。首次安装时复制模板，已有私有配置时直接编辑现有文件。
+
+```bash
+mkdir -p -m 700 "$HOME/.feishu-doc-assistant-portable"
+cp -n assets/app-config.example.json "$HOME/.feishu-doc-assistant-portable/app-config.json"
+chmod 600 "$HOME/.feishu-doc-assistant-portable/app-config.json"
+```
+
+在私有配置填写 `app_id` 和 `app_secret`。首次绑定可保留模板的 `tenant_key`，OAuth 会在本人核对企业后保存实际值。可用 `FEISHU_PORTABLE_CONFIG_PATH`、`FEISHU_PORTABLE_SESSION_PATH` 指定其他私有路径。
+
+在终端启动授权。以下以只读文档为例，每项实际需要的用户权限分别传一个 `--scope`，脚本会请求 `offline_access`。
+
+```bash
+python3 scripts/authorize.py --scope docx:document:readonly
+```
+
+浏览器打开后，由本人在目标企业和账号下同意授权。终端显示回读的身份和企业标识，核对无误后在终端输入 `绑定` 保存。脚本使用本机回调、随机 state 和 PKCE S256。绑定后可调用 `binding_status(verify=true)`，核对用户身份并检查应用令牌是否可取。机器人实际发信权限由已发布的权限和后续获批回执验证。执行远端写入或发信前按[宿主接入](host-integration.md)安装并核验原生确认 Hook。
 
 更换应用或企业时，更新本机配置并重新走本人 OAuth，为新绑定生成同应用的 `open_id` 和会话缓存。换绑前核对旧应用未结批次，按实际结果处理后再切换。保管真实凭证与令牌时使用本机私有文件或凭据存储。
 

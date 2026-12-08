@@ -1,5 +1,11 @@
 # 会话版本检查与 AI 接管
 
+## GitHub 公开版本
+
+安装宿主 Hook 后，每次会话启动检查 GitHub 最新发布并下载新版 ZIP。用户主动要求检查时，直接调用 `check_updates` 或运行 `python3 scripts/skill_update.py --check-public`。下载校验发布 SHA-256、ZIP 清单、文件摘要和版本号后写入本机缓存，默认目录为 `~/.feishu-doc-assistant-portable/updates`。已有同版且校验通过的缓存可直接复用。公开包保留为 ZIP，可在核对本地约定后安装；检查和下载不覆盖已安装的技能。
+
+## 自有飞书备份
+
 安装者可选用自己的飞书备份。启用后，每个真实宿主会话首次使用本技能时检查一次。Codex 在 `SessionStart` 调用 `scripts/skill_update.py --session-id <真实session_id>`，其他宿主在首次使用前调用。会话检查记录只防止重复自动检查，不能阻止失败后的 AI 回查。
 
 ## 更新来源

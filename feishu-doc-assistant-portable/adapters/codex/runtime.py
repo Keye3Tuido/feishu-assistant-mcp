@@ -47,6 +47,11 @@ if __name__ == '__main__':
                     result['message'] = (result.get('message') + '\n' if result.get('message') else '') + 'Skill 版本检查：' + detail
                     if update.get('status') == 'failed':
                         result['message'] += '；首次使用技能前，由 AI 按 references/update.md 直接检查备份和本地实际文件。'
+                if skill_update is not None:
+                    public = skill_update.check_public()
+                    if public['status'] == 'downloaded':
+                        detail = json.dumps(public, ensure_ascii=False)
+                        result['message'] = '\n'.join(filter(None, (result.get('message'), '公开版本已下载 ' + detail)))
             print(json.dumps(native_result(event.get('hook_event_name'), result), ensure_ascii=False))
         else: core.main()
     except Exception as error:

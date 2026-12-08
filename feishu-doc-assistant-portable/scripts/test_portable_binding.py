@@ -116,6 +116,38 @@ class BindingTests(unittest.TestCase):
 
 
 class BackupTests(unittest.TestCase):
+    def test_public_download_is_verified_and_reused(self):
+        from unittest.mock import patch
+        files = {name: b'fixture' for name in update.REQUIRED_FILES}
+        files['VERSION'] = b'99.0.0'
+        manifest = {'skill': 'feishu-doc-assistant-portable', 'layout_version': 1, 'files': {
+            name: hashlib.sha256(body).hexdigest() for name, body in files.items()
+        }}
+        prefix = 'feishu-doc-assistant-portable/'
+        zipped = io.BytesIO()
+        with zipfile.ZipFile(zipped, 'w') as package:
+            for name, body in files.items():
+                package.writestr(prefix + name, body)
+            package.writestr(prefix + 'manifest.json', json.dumps(manifest))
+        payload = zipped.getvalue()
+        expected = 'sha256:' + hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'VERSION').write_text('1.4.2')
+            cache = root / 'cache'
+            with patch.object(update, 'public_tag', return_value=('v99.0.0', expected)), \
+                    patch.object(update, 'public_response', return_value=io.BytesIO(payload)) as download:
+                result = update.check_public(root, cache)
+                self.assertEqual(result['status'], 'downloaded')
+                self.assertFalse(result['cached'])
+                self.assertTrue(update.check_public(root, cache)['cached'])
+                self.assertEqual(download.call_count, 1)
+            self.assertEqual((root / 'VERSION').read_text(), '1.4.2')
+            with patch.object(update, 'public_tag', return_value=('v99.0.1', expected)), \
+                    patch.object(update, 'public_response', return_value=io.BytesIO(payload[:20])):
+                self.assertEqual(update.check_public(root, cache)['status'], 'failed')
+                self.assertEqual(list(cache.glob('v99.0.1*')), [])
+
     def test_incomplete_self_consistent_backup_is_rejected(self):
         files = {'SKILL.md': b'# Test', 'VERSION': b'99.0.0'}
         manifest = {'skill': 'feishu-doc-assistant-portable', 'layout_version': 1, 'files': {

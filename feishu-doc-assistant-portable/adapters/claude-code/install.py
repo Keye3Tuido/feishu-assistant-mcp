@@ -37,7 +37,7 @@ def main():
         backup = root / ('settings.before-remove-' + stamp + '.json'); backup.write_bytes(config.read_bytes()); backup.chmod(0o600)
         save(config, prior)
         print(json.dumps({'removed': True, 'backup': str(backup)}, ensure_ascii=False)); return
-    files = {HOOK_ID + '.py': (source / 'adapters/claude-code/runtime.py').read_bytes(), 'gate_core.py': (source / 'scripts/gate_core.py').read_bytes()}
+    files = {HOOK_ID + '.py': (source / 'adapters/claude-code/runtime.py').read_bytes(), 'gate_core.py': (source / 'scripts/gate_core.py').read_bytes(), 'skill_update.py': (source / 'scripts/skill_update.py').read_bytes()}
     for name, body in files.items(): compile(body, name, 'exec')
     hashes = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
     bundle = hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -67,6 +67,8 @@ def main():
         ' sys.path.insert(0,str(root))',
         ' core=types.ModuleType("gate_core");core.__file__=str(root/"gate_core.py");sys.modules["gate_core"]=core',
         ' exec(compile(code["gate_core.py"],core.__file__,"exec"),core.__dict__)',
+        ' updater=types.ModuleType("skill_update");updater.__file__=str(root/"skill_update.py");sys.modules["skill_update"]=updater',
+        ' exec(compile(code["skill_update.py"],updater.__file__,"exec"),updater.__dict__)',
         ' logical=str(root/' + repr(HOOK_ID + '.py') + ')',
         ' exec(compile(code[' + repr(HOOK_ID + '.py') + '],logical,"exec"),{"__name__":"__main__","__file__":logical})',
         'except SystemExit: raise',

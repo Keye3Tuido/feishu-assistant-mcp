@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import pathlib
+import shutil
 import sys
 import unittest
 import tempfile
@@ -22,7 +23,8 @@ class WrappedToolTests(unittest.TestCase):
         return {"code": "text(await tools." + tool + "(" + json.dumps(args) + "));"}
 
     def test_path_python_probe_is_denied(self):
-        result = self.decision("exec_command", {"cmd": "python3 /tmp/feishu-gate.py probe test"})
+        with patch.object(shutil, 'which', return_value=sys.executable):
+            result = self.decision("exec_command", {"cmd": "python3 /tmp/feishu-gate.py probe test"})
         self.assertEqual(result.get("decision"), "deny")
 
     def test_wrapped_probe_is_denied(self):

@@ -12,17 +12,22 @@ import shutil
 import tempfile
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 import zipfile
 
 VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
 ALLOWED_HOSTS = {'feishu.cn', 'larksuite.com'}
+PUBLIC_RELEASES = 'https://github.com/Keye3Tuido/feishu-doc-assistant-portable/releases'
+PUBLIC_API = 'https://api.github.com/repos/Keye3Tuido/feishu-doc-assistant-portable/releases/latest'
+PUBLIC_ASSET = 'feishu-doc-assistant-portable.zip'
+MAX_PACKAGE_BYTES = 4 * 1024 * 1024
 REQUIRED_FILES = {
     'SKILL.md', 'VERSION', 'assets/app-config.example.json',
-    'scripts/gate.py', 'scripts/gate_core.py', 'scripts/skill_update.py',
+    'scripts/gate.py', 'scripts/gate_core.py', 'scripts/skill_update.py', 'scripts/delivery.py', 'scripts/mcp_server.py', 'scripts/install_mcp.py', 'scripts/authorize.py',
     'references/api.md', 'references/auth.md', 'references/executor.md',
     'references/host-integration.md', 'references/operations.md',
-    'references/recovery.md', 'references/search.md', 'references/update.md',
+    'references/recovery.md', 'references/search.md', 'references/update.md', 'references/workflow.md',
     'adapters/codex/install.py', 'adapters/codex/runtime.py', 'adapters/codex/INSTALL.md',
     'adapters/claude-code/install.py', 'adapters/claude-code/runtime.py',
     'adapters/claude-code/INSTALL.md',
@@ -54,8 +59,12 @@ def maintained_file(name: str) -> bool:
         r'(?:references/[A-Za-z0-9_-]+\.md|scripts/[A-Za-z0-9_-]+\.py|adapters/(?:codex|claude-code)/(?:[A-Za-z0-9_-]+\.py|INSTALL\.md))', name))
 
 
+def config_path():
+    return pathlib.Path(os.environ.get('FEISHU_PORTABLE_CONFIG_PATH', '~/.feishu-doc-assistant-portable/app-config.json')).expanduser()
+
+
 def config() -> dict:
-    path = pathlib.Path(os.environ.get('FEISHU_PORTABLE_CONFIG_PATH', '~/.feishu-doc-assistant-portable/app-config.json')).expanduser()
+    path = config_path()
     try:
         return json.loads(path.read_text())
     except FileNotFoundError:
@@ -111,6 +120,8 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str) -> tupl
     archive_path.write_bytes(payload)
     try:
         with zipfile.ZipFile(archive_path) as archive:
+            if len(archive.infolist()) > 150 or sum(info.file_size for info in archive.infolist()) > 8 * MAX_PACKAGE_BYTES:
+                raise ValueError('backup ZIP is too large')
             if archive.testzip() is not None:
                 raise ValueError('backup ZIP integrity check failed')
             names = set(archive.namelist())
@@ -155,6 +166,86 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str) -> tupl
     except Exception:
         shutil.rmtree(stage, ignore_errors=True)
         raise
+
+
+def public_response(url):
+    return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Feishu-Workflow'}), timeout=8)
+
+
+def public_tag(local_version):
+    try:
+        with public_response(PUBLIC_API) as response:
+            release = json.loads(response.read(256 * 1024))
+        tag = release['tag_name']
+        if version(tag.removeprefix('v')) <= version(local_version):
+            return tag, None
+        assets = [asset for asset in release['assets'] if asset['name'] == PUBLIC_ASSET]
+        digest = assets[0].get('digest') if len(assets) == 1 else None
+        return tag, digest
+    except urllib.error.HTTPError as error:
+        if error.code not in {403, 429}:
+            raise
+    with public_response(PUBLIC_RELEASES + '/latest') as response:
+        final_url = response.geturl()
+    prefix = PUBLIC_RELEASES + '/tag/'
+    if not final_url.startswith(prefix):
+        raise ValueError('GitHub latest release did not resolve to a release tag')
+    return final_url[len(prefix):], None
+
+
+def check_public(skill_root=None, cache_home=None):
+    """Download and verify a newer release for inspection, without modifying installed files."""
+    root = pathlib.Path(skill_root or os.environ.get(
+        'FEISHU_PORTABLE_SKILL_ROOT', pathlib.Path(__file__).resolve().parents[1])).expanduser()
+    home = cache_home or pathlib.Path(os.environ.get(
+        'FEISHU_PORTABLE_UPDATE_HOME', config_path().parent / 'updates')).expanduser()
+    result = {'source': 'github'}
+    try:
+        local = (root / 'VERSION').read_text().strip()
+        result['local_version'] = local
+        tag, expected = public_tag(local)
+        if not tag.startswith('v'):
+            raise ValueError('Invalid GitHub release tag')
+        remote = tag[1:]
+        result['remote_version'] = remote
+        if version(remote) <= version(local):
+            return dict(result, status='latest')
+        url = PUBLIC_RELEASES + '/download/' + tag + '/' + PUBLIC_ASSET
+        if expected is None:
+            with public_response(url + '.sha256') as response:
+                checksum = response.read(256).decode('ascii').strip().split()
+            if not checksum or not re.fullmatch('[a-f0-9]{64}', checksum[0]):
+                raise ValueError('Invalid release SHA-256')
+            expected = 'sha256:' + checksum[0]
+        if not re.fullmatch('sha256:[a-f0-9]{64}', expected):
+            raise ValueError('Invalid GitHub release digest')
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        archive_path = home / (tag + '-' + PUBLIC_ASSET)
+        with (home / 'download.lock').open('a') as lock:
+            os.chmod(lock.name, 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if archive_path.is_file() and archive_path.stat().st_size <= MAX_PACKAGE_BYTES:
+                if 'sha256:' + hashlib.sha256(archive_path.read_bytes()).hexdigest() == expected:
+                    return dict(result, status='downloaded', archive=str(archive_path), cached=True)
+            with public_response(url) as response:
+                payload = response.read(MAX_PACKAGE_BYTES + 1)
+            if len(payload) > MAX_PACKAGE_BYTES or 'sha256:' + hashlib.sha256(payload).hexdigest() != expected:
+                raise ValueError('GitHub release ZIP does not match its advertised SHA-256')
+            stage, package_version, _ = extract_package(payload, archive_path, '')
+            try:
+                if package_version != remote:
+                    raise ValueError('Release ZIP version does not match the GitHub tag')
+                temporary = stage / 'verified.zip'
+                temporary.write_bytes(payload)
+                temporary.chmod(0o600)
+                os.replace(temporary, archive_path)
+            finally:
+                shutil.rmtree(stage)
+        return dict(result, status='downloaded', archive=str(archive_path), cached=False)
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+        detail = str(error) if type(error) is ValueError else (
+            'GitHub HTTP ' + str(error.code) if isinstance(error, urllib.error.HTTPError) else type(error).__name__)
+        return dict(result, status='failed', error=detail)
 
 
 def run_once(session_id: str, skill_root: pathlib.Path | None = None) -> dict:
@@ -224,7 +315,12 @@ def run_once(session_id: str, skill_root: pathlib.Path | None = None) -> dict:
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--session-id', required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--session-id')
+    mode.add_argument('--check-public', action='store_true')
     parser.add_argument('--skill-root', type=pathlib.Path)
     args = parser.parse_args()
-    print(json.dumps(run_once(args.session_id, args.skill_root), ensure_ascii=False))
+    result = check_public(args.skill_root) if args.check_public else run_once(args.session_id, args.skill_root)
+    print(json.dumps(result, ensure_ascii=False))
+    if args.check_public and result['status'] == 'failed':
+        raise SystemExit(1)
