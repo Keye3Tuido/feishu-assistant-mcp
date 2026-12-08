@@ -1,0 +1,12 @@
+{
+  "app_id": "<APP_ID>",
+  "app_secret": "<APP_SECRET>",
+  "tenant_key": "<TENANT_KEY>",
+  "redirect_uri": "http://127.0.0.1:8789/callback",
+  "skill_update": {
+    "enabled": false,
+    "backup_url": "",
+    "backup_mode": "attached_skill_zip",
+    "attachment_name": "feishu-doc-assistant-portable.zip"
+  }
+}
