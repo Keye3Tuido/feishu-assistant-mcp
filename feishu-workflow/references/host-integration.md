@@ -19,15 +19,12 @@
 
 | `event` | 输入字段 | 用途 |
 | --- | --- | --- |
-| `session_start` | `session_id` | 恢复该会话的已批准业务结果与反馈 |
 | `user_message` | `session_id`、可信用户原文 `prompt`、宿主真实 `turn_id` | 登记准确确认或撤销 |
 | `before_tool` | `session_id`、`tool_name`、原始参数对象 `tool_input` | 判断本地/只读/受保护动作；检查精确执行入口 |
-| `after_tool` | `session_id` | 核查执行结果和获批反馈 |
-| `session_end` | `session_id`、可选布尔值 `stop_active` | 收尾并提示未核实状态；仅在宿主真实表示递归收尾时传 `stop_active=true` |
 
 输出 `{}` 表示放行/无附加内容，`{"message":"…"}` 表示给宿主的状态提示，`{"decision":"deny","reason":"…"}` 表示拒绝。适配器必须转换为宿主真实的阻断格式，不能把拒绝当作普通日志。协议接收端应只由受信任的宿主回调调用；该 JSON 格式本身不是事件真实性证明。
 
-通用 CLI 支持 `prepare/read/run/resume/resolve-recovery/retry-feedback/status/probe`，参数见 [执行器契约](executor.md)。脚本异常时返回 `needs_ai_recovery`；工具后、会话开始和收尾事件向当前助手提示待接管批次，AI 按 [异常接管](recovery.md) 回查。Hook 不能自行启动 AI；宿主没有活动助手时持久化待接管状态，待会话恢复后继续。用户确认、完整输入摘要、权限回读和未知结果防重规则适用于所有适配器。通用入口不会自动安装任何宿主插件。
+通用 CLI 支持 `prepare/read/run/resume/resolve-recovery/retry-feedback/status/probe`，参数见 [执行器契约](executor.md)。脚本异常时返回 `needs_ai_recovery`；助手检查执行器结果与本地批次状态，按 [异常接管](recovery.md) 回查。会话开始、结果核验和收尾按[宿主规则](AGENTS-template.md)执行。用户确认、完整输入摘要、权限回读和未知结果防重规则适用于所有适配器。通用入口不会自动安装任何宿主插件。
 
 ## 安装与核验
 

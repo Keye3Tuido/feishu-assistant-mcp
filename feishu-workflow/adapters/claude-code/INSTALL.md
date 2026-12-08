@@ -8,19 +8,17 @@
 
 安装器把 `runtime.py` 和 `gate_core.py` 复制到安装目录，把完整代码的摘要固定到不可变版本目录，只改 settings.json 里的 `hooks` 字段，修改前备份到安装目录。
 
+安装器仅保留本项目的确认与执行前检查事件，并迁移掉旧版登记的会话启动、工具执行后和结束事件。会话检查、只读核验和收尾由[宿主规则](../../references/AGENTS-template.md)指导。
+
 | Claude Code 事件 | 通用事件 |
 | --- | --- |
-| `SessionStart` | `session_start` |
 | `UserPromptSubmit` | `user_message` |
 | `PreToolUse` | `before_tool` |
-| `PostToolUse` | `after_tool` |
-| `Stop` | `session_end` |
 
 与 Codex 适配的差异：
 - `UserPromptSubmit` 没有轮次编号，适配器在收到真实用户消息事件时生成 `turn_id`。
 - 含 `[SYSTEM NOTIFICATION`、`<task-notification`、`<system-reminder>` 等宿主注入标记的消息按空用户消息处理，不能登记确认。
-- 拒绝转换：`PreToolUse` 用 `permissionDecision=deny`，`UserPromptSubmit`、`PostToolUse`、`Stop` 用 `decision=block`；需要助手看到的提示通过 `additionalContext` 传递，同时用 `systemMessage` 显示给用户。
-- `SessionStart` 检查并下载 GitHub 新版。用户也可随时主动检查，见 `references/update.md`。
+- 拒绝转换：`PreToolUse` 用 `permissionDecision=deny`，`UserPromptSubmit` 用 `decision=block`；需要助手看到的提示通过 `additionalContext` 传递，同时用 `systemMessage` 显示给用户。
 - 不写 `statusMessage` 字段，注册项靠命令里的 Hook ID 识别。
 
 验证：用原生工具调用 `<绝对Python路径> <安装目录>/feishu-workflow-confirmation-feedback-gate.py probe <标记>`，必须看到宿主拒绝，并确认普通本地命令和只读调用可用。已确认的批次必须在登记它的同一个会话里执行。

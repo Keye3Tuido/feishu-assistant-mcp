@@ -6,6 +6,8 @@ import argparse, datetime, hashlib, json, os, shlex, sys
 HOOK_ID = 'feishu-workflow-confirmation-feedback-gate'
 OLD_BOUND_ID = 'feishu-doc-assistant-confirmation-feedback-gate'
 MANAGED_IDS = (HOOK_ID, OLD_BOUND_ID, 'feishu-doc-assistant-portable-confirmation-feedback-gate')
+EVENTS = ('UserPromptSubmit', 'PreToolUse')
+LEGACY_EVENTS = ('SessionStart', 'PostToolUse', 'Stop')
 
 def matches_hook(handler, ids=MANAGED_IDS):
     return handler.get('statusMessage') in ids or any(
@@ -47,17 +49,15 @@ def main():
     binding_paths.update({key: str(path.expanduser().resolve())
                           for key, path in [('FEISHU_PORTABLE_CONFIG_PATH', args.config), ('FEISHU_PORTABLE_SESSION_PATH', args.session)]
                           if path is not None})
-    public_only = args.replace_bound_hook or report.get('public_only', False)
-    files = {HOOK_ID + '.py': (source / 'adapters/codex/runtime.py').read_bytes(), 'gate_core.py': (source / 'scripts/gate_core.py').read_bytes(), 'skill_update.py': (source / 'scripts/skill_update.py').read_bytes()}
+    files = {HOOK_ID + '.py': (source / 'adapters/codex/runtime.py').read_bytes(), 'gate_core.py': (source / 'scripts/gate_core.py').read_bytes()}
     for name, body in files.items(): compile(body, name, 'exec')
     hashes = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
     bundle = hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     pin = root / 'versions' / bundle
     pin.mkdir(parents=True, exist_ok=True, mode=0o700)
-    events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']
     def registration_fingerprint(value):
         relevant = {}
-        for event in events:
+        for event in (*EVENTS, *LEGACY_EVENTS):
             relevant[event] = []
             for group in value.get('hooks', {}).get(event, []):
                 selected = [handler for handler in group.get('hooks', []) if matches_hook(handler)]
@@ -67,7 +67,7 @@ def main():
         return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     before_registration = registration_fingerprint(prior)
     # Reject duplicates before changing runtime or registration.
-    for event in events:
+    for event in EVENTS:
         matches = [h for g in prior.get('hooks', {}).get(event, []) for h in g.get('hooks', []) if matches_hook(h)]
         if len(matches) > 1: raise ValueError('Duplicate registration: ' + event)
     for name, body in files.items():
@@ -87,15 +87,11 @@ def main():
         ' code={name:(pin/name).read_bytes() for name in expected}',
         ' if any(hashlib.sha256(code[name]).hexdigest()!=expected[name] for name in expected): raise ValueError("Hook implementation checksum mismatch")',
         ' os.environ["FEISHU_PORTABLE_GATE_HOME"]=str(root)',
-        ' os.environ["FEISHU_PORTABLE_SKILL_ROOT"]='+repr(str(source)),
         ' os.environ["FEISHU_PORTABLE_HOOK_ID"]=' + repr(HOOK_ID),
         *(' os.environ[' + repr(key) + ']=' + repr(path) for key, path in binding_paths.items()),
-        *([' os.environ["FEISHU_PORTABLE_PUBLIC_ONLY"]="1"'] if public_only else []),
         ' sys.path.insert(0,str(root))',
         ' core=types.ModuleType("gate_core");core.__file__=str(root/"gate_core.py");sys.modules["gate_core"]=core',
         ' exec(compile(code["gate_core.py"],core.__file__,"exec"),core.__dict__)',
-        ' updater=types.ModuleType("skill_update");updater.__file__=str(root/"skill_update.py");sys.modules["skill_update"]=updater',
-        ' exec(compile(code["skill_update.py"],updater.__file__,"exec"),updater.__dict__)',
         ' logical=str(root/' + repr(HOOK_ID + '.py') + ')',
         ' exec(compile(code[' + repr(HOOK_ID + '.py') + '],logical,"exec"),{"__name__":"__main__","__file__":logical})',
         'except SystemExit: raise',
@@ -108,15 +104,25 @@ def main():
         ' sys.exit(2)',
     ])
     command = shlex.quote(sys.executable) + ' -c ' + shlex.quote(loader)
-    for event in events:
+    for event in LEGACY_EVENTS:
+        groups = prior.get('hooks', {}).get(event, [])
+        for group in groups:
+            group['hooks'] = [handler for handler in group.get('hooks', []) if not matches_hook(handler)]
+        if event in prior.get('hooks', {}):
+            remaining = [group for group in groups if group.get('hooks')]
+            if remaining:
+                prior['hooks'][event] = remaining
+            else:
+                del prior['hooks'][event]
+    for event in EVENTS:
         groups = prior.setdefault('hooks', {}).setdefault(event, [])
         matches = [h for g in groups for h in g.get('hooks', []) if matches_hook(h)]
         if matches: handler = matches[0]
         else:
             handler = {}; group = {'hooks': [handler]}
-            if event in {'PreToolUse', 'PostToolUse'}: group['matcher'] = '.*'
+            if event == 'PreToolUse': group['matcher'] = '.*'
             groups.append(group)
-        handler.update(type='command', command=command, statusMessage=HOOK_ID, timeout=90 if event in {'SessionStart', 'PostToolUse', 'Stop'} else 5)
+        handler.update(type='command', command=command, statusMessage=HOOK_ID, timeout=5)
     actual_registration = registration_fingerprint(prior)
     changed = report.get('bundle_sha256') != bundle or report.get('registration_fingerprint') != actual_registration or before_registration != actual_registration
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -127,9 +133,9 @@ def main():
         if not target.exists() or target.read_bytes() != body:
             temporary = target.with_name(name + '.tmp');temporary.write_bytes(body);temporary.chmod(0o600);os.replace(temporary, target)
     save(config, prior)
-    report.update(registration_fingerprint=actual_registration, hook_id=HOOK_ID, policy_version=3, host_id='codex', registration_path=str(config), runtime_path=str(root / (HOOK_ID + '.py')), runtime_sha256=hashes[HOOK_ID + '.py'], bundle_sha256=bundle, implementation_files=hashes, pinned_runtime_path=str(pin / (HOOK_ID + '.py')), skill_path=str(source / 'SKILL.md'), events=events, registration='updated_preserving_enable_settings', runtime_update_policy='immutable_bundle_with_logical_runtime_paths')
+    report.update(registration_fingerprint=actual_registration, hook_id=HOOK_ID, policy_version=3, host_id='codex', registration_path=str(config), runtime_path=str(root / (HOOK_ID + '.py')), runtime_sha256=hashes[HOOK_ID + '.py'], bundle_sha256=bundle, implementation_files=hashes, pinned_runtime_path=str(pin / (HOOK_ID + '.py')), skill_path=str(source / 'SKILL.md'), events=EVENTS, registration='updated_preserving_enable_settings', runtime_update_policy='immutable_bundle_with_logical_runtime_paths')
     report['binding_paths'] = binding_paths
-    report['public_only'] = public_only
+    report.pop('public_only', None)
     if changed:
         report.update(trust='requires_user_review_after_change', host_probe='pending_after_reenable_and_trust', full_hard_gate_verified=False, registered_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
         for key in ['host_probe_evidence', 'user_review_evidence', 'host_probe_verified_at']: report.pop(key, None)

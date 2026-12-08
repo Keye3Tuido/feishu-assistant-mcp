@@ -26,7 +26,7 @@ import urllib.request
 
 def reply(req, timeout):
     if req.full_url == 'https://api.github.com/repos/Keye3Tuido/feishu-workflow-mcp/releases/latest':
-        return Reply({'tag_name': 'v1.5.3'})
+        return Reply({'tag_name': 'v1.5.4'})
     path = req.full_url.split('/open-apis', 1)[1]
     method = req.get_method()
     state_file = Path(os.environ['WORKFLOW_TEST_STATE'])
@@ -129,7 +129,13 @@ class MCPWorkflowTests(unittest.TestCase):
         hook_config.write_text(json.dumps({'hooks': {'UserPromptSubmit': [
             {'hooks': [{'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id, 'enabled': False}]},
             {'hooks': [{'type': 'command', 'command': 'unrelated.py'}]},
-        ]}}))
+        ], 'SessionStart': [{'hooks': [
+            {'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id},
+            {'type': 'command', 'command': 'unrelated-start.py'},
+        ]}], 'Stop': [{'hooks': [{'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id}]}],
+            'PostToolUse': [{'matcher': '.*', 'hooks': [
+                {'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id},
+            ]}]}}))
         codex_install = [sys.executable, str(installed / 'adapters/codex/install.py'),
                          '--hook-config', str(hook_config), '--runtime-dir', str(hook_home)]
         refused = subprocess.run(codex_install, env=env, capture_output=True)
@@ -148,7 +154,11 @@ class MCPWorkflowTests(unittest.TestCase):
         self.assertEqual(len(handlers['UserPromptSubmit']), 2)
         self.assertFalse(handlers['UserPromptSubmit'][0]['hooks'][0]['enabled'])
         self.assertEqual(handlers['UserPromptSubmit'][1]['hooks'][0]['command'], 'unrelated.py')
-        for groups in handlers.values():
+        self.assertEqual(handlers['SessionStart'], [{'hooks': [{'type': 'command', 'command': 'unrelated-start.py'}]}])
+        self.assertNotIn('Stop', handlers)
+        self.assertNotIn('PostToolUse', handlers)
+        for event in ('UserPromptSubmit', 'PreToolUse'):
+            groups = handlers[event]
             self.assertEqual(groups[0]['hooks'][0]['statusMessage'], hook_id)
             self.assertNotIn(old_hook_id, groups[0]['hooks'][0]['command'])
         request = root / 'read.json'
@@ -187,17 +197,18 @@ class MCPWorkflowTests(unittest.TestCase):
         repeat = subprocess.run(claude_install, env=env, capture_output=True, text=True, check=True)
         self.assertFalse(json.loads(repeat.stdout)['changed'])
         claude_handlers = json.loads(claude_config.read_text())['hooks']
-        command = claude_handlers['SessionStart'][0]['hooks'][0]['command']
+        command = claude_handlers['UserPromptSubmit'][0]['hooks'][0]['command']
         self.assertIn(hook_id + '.py', command)
-        self.assertEqual(claude_handlers['SessionStart'][0]['hooks'][1]['command'], 'unrelated.py')
+        self.assertEqual(claude_handlers['SessionStart'][0]['hooks'], [{'type': 'command', 'command': 'unrelated.py'}])
+        self.assertEqual(set(claude_handlers), {'SessionStart', 'UserPromptSubmit', 'PreToolUse'})
         self.assertTrue((claude_home / (hook_id + '.py')).is_file())
         claude_read = subprocess.run([sys.executable, str(claude_home / (hook_id + '.py')), 'read', str(request)],
                                      env=cli_env, capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(claude_read.stdout)['data']['content'], 'old')
-        claude_start = subprocess.run(shlex.split(command), input=json.dumps({
-            'hook_event_name': 'SessionStart', 'session_id': 'claude-session',
+        claude_prompt = subprocess.run(shlex.split(command), input=json.dumps({
+            'hook_event_name': 'UserPromptSubmit', 'session_id': 'claude-session', 'prompt': 'hello',
         }), env=env, capture_output=True, text=True, check=True)
-        self.assertIn('claude-session', json.loads(claude_start.stdout)['systemMessage'])
+        self.assertEqual(json.loads(claude_prompt.stdout), {})
 
         async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
             hello = await client.initialize()
@@ -206,7 +217,7 @@ class MCPWorkflowTests(unittest.TestCase):
             self.assertEqual(len(tools), 12)
             self.assertTrue(tools['delivery_status'].annotations.read_only_hint)
             self.assertFalse(tools['apply_delivery'].annotations.read_only_hint)
-            self.assertEqual(native('SessionStart'), {})
+            self.assertEqual(native('UserPromptSubmit', prompt='hello'), {})
 
             async def call(name, args=None, error=None):
                 reply = await asyncio.wait_for(client.call_tool(name, args or {}), timeout=10)
@@ -297,3 +308,15 @@ class MCPWorkflowTests(unittest.TestCase):
             native('UserPromptSubmit', prompt='取消飞书', turn_id='cancel-turn')
             self.assertEqual((await call('apply_delivery', apply_args(preview)))['status'], 'cancelled')
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (4, 6))
+
+            preview = await prepare('receipt interruption')
+            approval(preview)
+            batch = hook_home / 'state' / ('batch-' + preview['batch_id'] + '.json')
+            pending = json.loads(batch.read_text())
+            pending.update(status='business_done', feedback_status='pending', result={
+                'result_status': '成功', 'item_results': 'Fixture verified',
+                'actual_links': '', 'failure_reason': '',
+            })
+            batch.write_text(json.dumps(pending))
+            self.assertEqual((await call('retry_delivery_feedback', apply_args(preview)))['status'], 'complete')
+            self.assertEqual((read_state()['writes'], read_state()['receipts']), (4, 7))

@@ -24,6 +24,7 @@ PACKAGE_SKILL = 'feishu-workflow'
 LEGACY_PACKAGE_SKILL = 'feishu-doc-assistant-portable'
 PUBLIC_ASSET = PACKAGE_SKILL + '.zip'
 MAX_PACKAGE_BYTES = 4 * 1024 * 1024
+GUIDANCE_REQUIRED_SINCE = (1, 5, 4)
 REQUIRED_FILES = {
     'SKILL.md', 'VERSION', 'assets/app-config.example.json',
     'scripts/gate.py', 'scripts/gate_core.py', 'scripts/skill_update.py', 'scripts/delivery.py', 'scripts/mcp_server.py', 'scripts/install_mcp.py', 'scripts/authorize.py',
@@ -161,7 +162,8 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(body)
             remote_version = (stage / 'VERSION').read_text().strip()
-            version(remote_version)
+            if version(remote_version) >= GUIDANCE_REQUIRED_SINCE and 'references/AGENTS-template.md' not in files:
+                raise ValueError('backup is missing required files: references/AGENTS-template.md')
             if (stage / 'SKILL.md').read_bytes() == b'':
                 raise ValueError('backup SKILL.md is empty')
             # The archive is an input to extraction, not part of the installed
@@ -302,14 +304,20 @@ def run_once(session_id: str, skill_root: pathlib.Path | None = None) -> dict:
                         if version(remote_version) <= version(local_version):
                             result.update(status='latest', local_version=local_version, remote_version=remote_version)
                         else:
-                            backup = root.with_name(root.name + '.before-' + local_version + '-' + str(int(time.time())))
+                            backup_root = (gate_home / 'skill-backups').resolve()
+                            if backup_root == root.parent or root.parent in backup_root.parents:
+                                raise ValueError('Skill backups must be outside the skill discovery directory')
+                            backup_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+                            backup = pathlib.Path(tempfile.mkdtemp(
+                                prefix=root.name + '-' + local_version + '-', dir=backup_root)) / root.name
                             os.replace(root, backup)
                             try:
                                 os.replace(stage, root)
                             except Exception:
                                 os.replace(backup, root)
                                 raise
-                            result.update(status='updated', old_version=local_version, new_version=remote_version, files=files)
+                            result.update(status='updated', old_version=local_version, new_version=remote_version,
+                                          files=files, backup=str(backup))
                             stage = None
                     finally:
                         if stage is not None:

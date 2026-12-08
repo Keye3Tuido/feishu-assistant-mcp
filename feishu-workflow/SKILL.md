@@ -9,6 +9,8 @@ description: 适用于已在本地绑定自有飞书应用的文档、知识库�
 
 ## 本地绑定与定制
 
+Claude Code 加载技能时可解析当前会话 ID `${CLAUDE_SESSION_ID}`。Codex 使用当前 `CODEX_THREAD_ID`。进行批次操作时，以当前宿主解析出的真实 ID 为准。
+
 首次使用按[应用与授权](references/auth.md)配置自有企业的飞书自建应用，完成本人 OAuth，并核对登录企业与应用身份。真实配置默认放在 `~/.feishu-doc-assistant-portable/app-config.json`。执行飞书写入、业务发信或自动完成反馈前，按[宿主接入](references/host-integration.md)安装并核验对应的原生 Hook。
 
 使用本地 MCP 或项目交付同步时按[工作流指南](references/workflow.md)安装及绑定项目。
@@ -20,9 +22,9 @@ description: 适用于已在本地绑定自有飞书应用的文档、知识库�
 - 搜索遵循通用规则，目标知识库、目录和收信人由每次任务确定。
 - 发信与完成反馈使用已绑定的应用机器人，按[确认与回执](references/operations.md)预览和确认。
 
-## 会话首次使用时的版本检查与更新
+## 会话启动时的版本检查与更新
 
-已安装的宿主 Hook 在每个会话启动时检查 GitHub 公开版本，有新版就校验并下载到本机缓存。用户主动要求时立即调用 MCP `check_updates` 或运行 `python3 scripts/skill_update.py --check-public`。公开更新仅下载，便于保留本地定制。自有飞书备份仍可独立启用，按 `scripts/skill_update.py --session-id <真实session_id>` 检查。备份中的同名文件会覆盖本地改写，应将要保留的约定纳入自己的备份。
+每个新会话开工前及用户主动要求时调用 MCP `check_updates`。MCP 不可用或宿主要求审批时，运行 `python3 <技能绝对路径>/scripts/skill_update.py --check-public`。未加载常驻指导时，首次使用技能先检查。发现新版则下载并校验到本机缓存，已是最新版时保持静默，下载成功或检查失败时报告结果。公开更新仅下载，便于保留本地定制。自有飞书备份仍可独立启用，按 `scripts/skill_update.py --session-id <真实session_id>` 检查。备份中的同名文件会覆盖本地改写，应将要保留的约定纳入自己的备份。
 
 - `skill_update.enabled` 为 `true` 且配置了 `backup_url` 时，从指定的飞书备份读取版本清单；没有配置链接时报告“未配置备份链接”，继续使用当前版本。
 - 只接受 [版本更新契约](references/update.md) 定义的备份格式。核对版本、维护文件范围、ZIP 完整性和清单中每个文件的 SHA-256；校验失败时保留当前版本并由 AI 核查。

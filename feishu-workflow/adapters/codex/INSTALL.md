@@ -6,17 +6,16 @@
 
 以绝对 Python 路径运行本目录的 `install.py --hook-config <Codex实际hooks.json绝对路径>`；可用 `--runtime-dir <绝对路径>` 指定安装目录，默认 `~/.feishu-doc-assistant-portable/hooks/codex`。安装器根据自身位置寻找技能文件，不要求技能安装在 `.codex/skills`。
 
-从旧的企业绑定版迁移时，使用 `--replace-bound-hook`，同时指定该安装现有的 `--runtime-dir`、`--config` 和 `--session`。安装器将现有注册改为 `feishu-workflow-confirmation-feedback-gate`，复用已绑定的应用、会话和批次目录，并启用 GitHub 更新检查。可将旧技能移到宿主的技能目录之外以备回滚。
+从旧的企业绑定版迁移时，使用 `--replace-bound-hook`，同时指定该安装现有的 `--runtime-dir`、`--config` 和 `--session`。安装器将现有注册改为 `feishu-workflow-confirmation-feedback-gate`，复用已绑定的应用、会话和批次目录。可将旧技能移到宿主的技能目录之外以备回滚。
 
-安装器将 `runtime.py`、`skill_update.py` 和通用核心复制到独立安装目录，并把完整代码的摘要固定到不可变版本目录。原生注册器核验全部文件后加载，保留旧版本以兼容宿主缓存。重复安装相同版本保留现有宿主信任。实现变化后重新请求宿主审阅，保留现有启停设置及其他配置。
+安装器将 `runtime.py` 和通用核心复制到独立安装目录，并把完整代码的摘要固定到不可变版本目录。原生注册器核验全部文件后加载，保留旧版本以兼容宿主缓存。重复安装相同版本保留现有宿主信任。实现变化后重新请求宿主审阅，保留其余 Hook 和现有启停设置。
+
+安装器仅保留本项目的确认与执行前检查事件，并迁移掉旧版登记的会话启动、工具执行后和结束事件。会话检查、只读核验和收尾由[宿主规则](../../references/AGENTS-template.md)指导。
 
 | Codex 事件 | 通用事件 |
 | --- | --- |
-| `SessionStart` | `session_start` |
 | `UserPromptSubmit` | `user_message` |
 | `PreToolUse` | `before_tool` |
-| `PostToolUse` | `after_tool` |
-| `Stop` | `session_end` |
 
 `PreToolUse` 的拒绝转换为 `hookSpecificOutput.permissionDecision=deny`，其他受控事件使用宿主的 `decision=block`；状态提示使用 `systemMessage`。会话、轮次和用户原文来自原生事件，不从业务资料中生成。
 
@@ -28,4 +27,4 @@
 
 日常使用安装目录中的 `feishu-workflow-confirmation-feedback-gate.py` 执行批次；不要把 `runtime.py` 当作所有宿主通用的 Hook。
 
-业务脚本异常时，执行器保存 `needs_ai_recovery`，后续原生事件向当前助手发送接管提示。AI 按 `references/recovery.md` 独立回查后，用 `resolve-recovery` 提交证据和结果；Hook 只持久化和提示，不自行启动另一个 AI。自动版本检查失败同样提示 AI 接管，不使整场会话因更新器报错而退出。
+业务脚本异常时，执行器保存 `needs_ai_recovery`。助手按 [异常接管](../../references/recovery.md) 独立回查并处理原批次。

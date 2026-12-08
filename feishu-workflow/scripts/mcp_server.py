@@ -158,7 +158,7 @@ def finalize_delivery(session_id: str, batch_id: str) -> dict:
 
 @mcp.tool(annotations=WRITE)
 def retry_delivery_feedback(session_id: str, batch_id: str) -> dict:
-    """Retry a definitively rejected receipt send when the original approval permits it."""
+    """Send a pending receipt or retry a definitively rejected send under the original approval."""
     with report_error():
         with gate.locked():
             delivery.load_batch(session_id, batch_id)

@@ -8,7 +8,7 @@
 2. 新开会话，调用 `feishu-workflow` 并请它协助首次绑定。按[应用与授权](feishu-workflow/references/auth.md)启用并发布机器人，把应用凭证填写到本机的 `~/.feishu-doc-assistant-portable/app-config.json`，再完成本人 OAuth。
 3. 搜索和读取使用已授权的账号。需要写入飞书或用机器人发信时，安装并核验对应的原生确认 Hook。 [Codex 安装](feishu-workflow/adapters/codex/INSTALL.md) · [Claude Code 安装](feishu-workflow/adapters/claude-code/INSTALL.md)
 
-可直接编辑 [SKILL.md 的本地约定](feishu-workflow/SKILL.md)来设置常用目录、机器人展示名和反馈样式。安装原生 Hook 后，会话启动会检查并下载 GitHub 新版。也可在 MCP 中主动检查并下载。自有飞书备份可单独配置。
+可直接编辑 [SKILL.md 的本地约定](feishu-workflow/SKILL.md)来设置常用目录、机器人展示名和反馈样式。安装 MCP 时会接入宿主常驻规则，指导每次新会话检查并下载 GitHub 新版。也可在 MCP 中主动检查并下载。自有飞书备份可单独配置。
 
 ## 本地 MCP 和项目交付同步
 

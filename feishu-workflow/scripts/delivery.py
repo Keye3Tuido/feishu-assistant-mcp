@@ -230,12 +230,16 @@ def execute(payload_path):
 
 
 def reconcile(session_id, batch_id, finalize=False):
-    value, payload = load_batch(session_id, batch_id)
+    with gate.locked():
+        value, payload = load_batch(session_id, batch_id)
+        if value['status'] == 'running':
+            gate.settle(gate.batch_path(batch_id), value)
     plan = value['plan']
     _, session = gate.verified_batch_credentials(plan)
     _, revision, content = snapshot(payload['target'], session['tokens']['access_token'])
     observed = 'matched' if content == payload['new'] else 'previous' if content == payload['old'] else 'changed'
-    outcome = {'observation': observed, 'revision': revision, 'url': payload['target']['url']}
+    outcome = {'observation': observed, 'revision': revision, 'url': payload['target']['url'],
+               'status': value['status'], 'feedback_status': value['feedback_status']}
     if not finalize or observed != 'matched':
         return outcome
     if value['status'] != gate.RECOVERY or not gate.feedback_authorized(value):

@@ -946,6 +946,8 @@ def execution_allowed(value, resume=False):
 def feedback_retry_allowed(value):
     if not feedback_authorized(value) or value['status'] in {'cancelled', 'expired', 'running', RECOVERY}:
         return False
+    if value['feedback_status'] == 'pending':
+        return value['status'] in {'business_done', 'business_unknown'} and not value.get('feedback_message_id')
     if value['feedback_status'] == 'failed' and value.get('feedback_retry_safe') is True and not value.get('feedback_message_id'):
         # A definite API rejection or failed preflight created no message.
         # Transport ambiguity is recorded as unknown and cannot use this path.
@@ -1139,7 +1141,7 @@ def hook(event):
         interpreter = shutil.which(words[0]) if words else None
         if single_command and shell_substitutions(command) == [] and len(words) in {3, 4, 5} and interpreter and pathlib.Path(interpreter).resolve() == pathlib.Path(sys.executable).resolve() and words[1] == str(ENTRYPOINT):
             action = words[2]
-            if len(words) == 3 and action == 'status':
+            if len(words) in {3, 4} and action == 'status':
                 return {}
             if len(words) == 4 and action in {'prepare', 'read'}:
                 return {}
@@ -1156,7 +1158,7 @@ def hook(event):
                 if value['plan']['session_id'] == sid and feedback_retry_allowed(value):
                     local_credentials(value['plan'])
                     return {}
-                return decision(name, '仅允许明确失败的原 UUID 发送，或原确认内同一反馈消息的更新重试。')
+                return decision(name, '仅允许发送原确认中尚未发出的回执、重试明确失败的发送，或更新同一条已批准的反馈。')
             if len(words) == 5 and action == 'resolve-recovery':
                 value = json.loads(batch_path(words[3]).read_text())
                 if value['plan']['session_id'] == sid and value['status'] == RECOVERY and feedback_authorized(value):
@@ -1220,6 +1222,13 @@ def main():
         elif action == 'probe':
             print('PROBE_RAN_WITHOUT_HOST_INTERCEPTION')
         elif action == 'status':
+            if len(sys.argv) == 3:
+                path = batch_path(sys.argv[2])
+                value = json.loads(path.read_text())
+                if value['status'] == 'running':
+                    settle(path, value)
+                print(json.dumps(summary(value), ensure_ascii=False))
+                return
             print(json.dumps({'hook_id': HOOK_ID, 'policy_version': VERSION,
                               'batches': [summary(v) for _, v in batches()]}, ensure_ascii=False))
         else:

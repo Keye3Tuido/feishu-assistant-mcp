@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -116,9 +117,58 @@ class BindingTests(unittest.TestCase):
 
 
 class BackupTests(unittest.TestCase):
+    def test_private_update_archives_old_skill_outside_discovery_and_restores_on_failure(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            base = Path(directory).resolve()
+            root = base / 'skills' / 'feishu-workflow'
+            root.mkdir(parents=True)
+            (root / 'SKILL.md').write_text('old skill')
+            (root / 'VERSION').write_text('1.5.3')
+            private = base / 'private'
+            config_path = private / 'app-config.json'
+            private.mkdir()
+            config_path.write_text(json.dumps({'skill_update': {
+                'enabled': True, 'backup_url': 'fixture', 'backup_mode': 'attached_skill_zip',
+            }}))
+            stack.enter_context(patch.dict(os.environ, {
+                'FEISHU_PORTABLE_CONFIG_PATH': str(config_path),
+                'FEISHU_PORTABLE_GATE_HOME': str(private / 'hooks'),
+            }))
+            stack.enter_context(patch.object(gate, 'credentials', return_value=({}, {'tokens': {'access_token': 'fixture'}})))
+            stack.enter_context(patch.object(update, 'document_id_from_url', return_value='doc1'))
+            stack.enter_context(patch.object(update, 'pages', return_value=[
+                {'block_type': 23, 'file': {'name': update.PUBLIC_ASSET, 'token': 'fixture'}},
+            ]))
+            stack.enter_context(patch.object(update, 'download', return_value=b'fixture'))
+
+            def extract(*args, **kwargs):
+                stage = Path(tempfile.mkdtemp(dir=args[1].parent))
+                (stage / 'SKILL.md').write_text('new skill')
+                (stage / 'VERSION').write_text('1.5.4')
+                return stage, '1.5.4', ['SKILL.md', 'VERSION']
+
+            stack.enter_context(patch.object(update, 'extract_package', side_effect=extract))
+            replace = os.replace
+
+            def fail_install(source, destination):
+                if destination == root and (source / 'VERSION').read_text() == '1.5.4':
+                    raise OSError('simulated replacement failure')
+                return replace(source, destination)
+
+            with patch.object(update.os, 'replace', side_effect=fail_install):
+                receipt = update.run_once('failed', root)
+            self.assertEqual(receipt['status'], 'failed')
+            self.assertEqual((root / 'SKILL.md').read_text(), 'old skill')
+            receipt = update.run_once('retry', root)
+            self.assertEqual(receipt['status'], 'updated')
+            self.assertEqual((root / 'SKILL.md').read_text(), 'new skill')
+            self.assertEqual(list(root.parent.rglob('SKILL.md')), [root / 'SKILL.md'])
+            self.assertEqual((Path(receipt['backup']) / 'SKILL.md').read_text(), 'old skill')
+
     def test_public_download_is_verified_and_reused(self):
         from unittest.mock import patch
         files = {name: b'fixture' for name in update.REQUIRED_FILES}
+        files['references/AGENTS-template.md'] = b'fixture'
         files['VERSION'] = b'99.0.0'
         manifest = {'skill': 'feishu-workflow', 'layout_version': 1, 'files': {
             name: hashlib.sha256(body).hexdigest() for name, body in files.items()

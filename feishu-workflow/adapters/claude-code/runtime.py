@@ -15,16 +15,14 @@ if not os.environ.get('FEISHU_PORTABLE_HOOK_ID') and (HERE / 'installation.json'
             if key in installation.get('binding_paths', {}):
                 os.environ[key] = installation['binding_paths'][key]
 import gate_core as core
-import skill_update
 core.ENTRYPOINT = Path(__file__).resolve()
-EVENTS = {'SessionStart': 'session_start', 'UserPromptSubmit': 'user_message', 'PreToolUse': 'before_tool', 'PostToolUse': 'after_tool', 'Stop': 'session_end'}
+EVENTS = {'UserPromptSubmit': 'user_message', 'PreToolUse': 'before_tool'}
 # 宿主注入的后台通知和系统提示不是用户输入，不能登记确认。
 INJECTED_MARKERS = ('[SYSTEM NOTIFICATION', '<task-notification', '<system-reminder>', '<ci-monitor-event>', '<side-sessions-event>')
 
 def native_event(event):
     normalized = dict(event)
     normalized['event'] = EVENTS.get(event.get('hook_event_name'))
-    normalized['stop_active'] = bool(event.get('stop_hook_active', False))
     if normalized['event'] == 'user_message':
         prompt = event.get('prompt', '')
         if not isinstance(prompt, str) or any(marker in prompt for marker in INJECTED_MARKERS):
@@ -38,14 +36,14 @@ def native_result(event, result):
     if result.get('decision') == 'deny':
         if event == 'PreToolUse':
             return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason': result['reason']}}
-        if event in {'UserPromptSubmit', 'PostToolUse', 'Stop'}:
+        if event == 'UserPromptSubmit':
             return {'decision': 'block', 'reason': result['reason']}
         return {'systemMessage': result['reason']}
     message = result.get('message')
     if not message:
         return {}
     output = {'systemMessage': message}
-    if event in {'SessionStart', 'UserPromptSubmit', 'PostToolUse'}:
+    if event == 'UserPromptSubmit':
         output['hookSpecificOutput'] = {'hookEventName': event, 'additionalContext': message}
     return output
 
@@ -55,13 +53,7 @@ if __name__ == '__main__':
         if action == 'hook':
             event = json.load(sys.stdin)
             normalized = native_event(event)
-            result = core.process_event(normalized)
-            if normalized['event'] == 'session_start' and normalized.get('session_id'):
-                session = 'Feishu Workflow session_id: ' + normalized['session_id']
-                result['message'] = '\n'.join(filter(None, (result.get('message'), session)))
-                update = skill_update.check_public()
-                if update['status'] in {'downloaded', 'failed'}:
-                    result['message'] += '\nGitHub 版本检查 ' + json.dumps(update, ensure_ascii=False)
+            result = core.process_event(normalized) if normalized['event'] else {}
             print(json.dumps(native_result(event.get('hook_event_name'), result), ensure_ascii=False))
         else:
             core.main()

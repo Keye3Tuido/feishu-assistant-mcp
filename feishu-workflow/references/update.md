@@ -2,11 +2,13 @@
 
 ## GitHub 公开版本
 
-安装宿主 Hook 后，每次会话启动检查 GitHub 最新发布并下载新版 ZIP。用户主动要求检查时，直接调用 `check_updates` 或运行 `python3 scripts/skill_update.py --check-public`。下载校验发布 SHA-256、ZIP 清单、文件摘要和版本号后写入本机缓存，默认目录为 `~/.feishu-doc-assistant-portable/updates`。已有同版且校验通过的缓存可直接复用。公开包保留为 ZIP，可在核对本地约定后安装；检查和下载不覆盖已安装的技能。
+宿主加载[会话规则](AGENTS-template.md)后，按规则在每次新会话开始检查 GitHub 最新发布并下载新版 ZIP。用户主动要求检查时，直接调用 `check_updates` 或运行 `python3 scripts/skill_update.py --check-public`。下载校验发布 SHA-256、ZIP 清单、文件摘要和版本号后写入本机缓存，默认目录为 `~/.feishu-doc-assistant-portable/updates`。已有同版且校验通过的缓存可直接复用。公开包保留为 ZIP，可在核对本地约定后安装；检查和下载不覆盖已安装的技能。
+
+若 Codex 要求批准 MCP 调用，可在允许访问 GitHub 的宿主中运行本地更新器，或在 Codex 配置中为这一项工具单独设置 `mcp_servers.feishu-workflow.tools.check_updates.approval_mode = "approve"`。这项配置针对公开版本检查和本地缓存。飞书写入和机器人发信继续按原生 Hook 的批次确认执行。
 
 ## 自有飞书备份
 
-安装者可选用自己的飞书备份。启用后，每个真实宿主会话首次使用本技能时检查一次。Codex 在 `SessionStart` 调用 `scripts/skill_update.py --session-id <真实session_id>`，其他宿主在首次使用前调用。会话检查记录只防止重复自动检查，不能阻止失败后的 AI 回查。
+安装者可选用自己的飞书备份。启用后，每个真实宿主会话首次使用本技能时检查一次。助手在首次使用前调用 `scripts/skill_update.py --session-id <真实session_id>`。升级旧安装时先核对已加载的常驻规则。会话检查记录只防止重复自动检查，不能阻止失败后的 AI 回查。
 
 ## 更新来源
 
@@ -46,6 +48,6 @@
 3. 比较实际版本、摘要和文件列表。已经完成的替换不重复；未完成且已通过校验时完成本地替换，保留原版本备份并在失败时恢复。
 4. 核实实际安装版本与文件，报告“已更新”“当前版本不低于备份”“已关闭”或具体未完成原因。更新器的报错不作为最终业务结论；确定状态依赖实际文件。
 
-当前会话继续使用已加载规则，新规则从下次会话生效。涉及 Hook 实现变化时重新安装适配器，并按宿主流程审阅和验证；AI 不能自行声明信任或热替换正在执行的 Hook。
+成功更新时，旧版位于私有状态目录的 `skill-backups/`，实际路径随更新回执返回。当前会话继续使用已加载规则，新规则从下次会话生效。涉及 Hook 实现变化时重新安装适配器，并按宿主流程审阅和验证；AI 不能自行声明信任或热替换正在执行的 Hook。
 
 版本检查和本地自动更新不发送飞书消息。把修复版写回飞书备份属于远端变更，另按 [确认与回执](operations.md) 和 [异常接管](recovery.md) 执行。

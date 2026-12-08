@@ -4,7 +4,7 @@
 
 ## 安装与检查
 
-在技能目录执行以下命令之一，然后重开宿主会话。
+在技能目录执行以下命令之一，再重开宿主会话。安装器同时把[会话规则](AGENTS-template.md)写入 Codex 的用户级 `AGENTS.md` 或 Claude Code 的用户级 `CLAUDE.md`。
 
 ```bash
 python3 scripts/install_mcp.py --host codex
@@ -32,9 +32,13 @@ python3 scripts/delivery.py bind /absolute/project \
 
 ## 同步一次交付
 
-1. 用 `prepare_delivery(project, session_id, content, evidence)` 生成预览。提供宿主当前真实会话 ID、拟同步正文和已核实的 HTTPS 依据链接，例如 PR、测试报告或发布记录。Codex 可读取当前的 `CODEX_THREAD_ID`，Claude Code 的已安装 Hook 在会话启动时提供 ID。
+1. 用 `prepare_delivery(project, session_id, content, evidence)` 生成预览。提供宿主当前真实会话 ID、拟同步正文和已核实的 HTTPS 依据链接，例如 PR、测试报告或发布记录。Codex 可读取当前的 `CODEX_THREAD_ID`，Claude Code 通过加载技能时展开的会话变量提供 ID。
 2. 展示文档链接、段落、全部替换前后内容、依据、机器人回执和发起人。把 `confirmation` **原样放在单独的纯文本代码块**，让用户复制整行到当前对话。内容已一致时工具返回 `already_current`，无需确认。
 3. 用户发送确认后，用同一 `session_id` 和 `batch_id` 调用 `apply_delivery`。文档修订已变化时请生成新的预览与确认。段落更新并回读后，机器人使用同一批次批准的模板向发起人发回执。
-4. 收到 `needs_ai_recovery` 时，先用 `reconcile_delivery` 回读实际段落。逐字一致时调用 `finalize_delivery` 完成原回执，其他结果保持现场并报告实际观察。回执接口明确拒绝且未创建消息时可调用 `retry_delivery_feedback`，沿用原确认与 UUID。
+4. 收到 `needs_ai_recovery` 时，先用 `reconcile_delivery` 回读实际段落。逐字一致时调用 `finalize_delivery` 完成原回执，其他结果保持现场并报告实际观察。已记录业务结果但回执尚未发出，或回执接口明确拒绝且未创建消息时，可调用 `retry_delivery_feedback`，沿用原确认与 UUID。
 
 `delivery_status(project)` 可回读当前绑定的交付段落。
+
+## 发布验收
+
+用候选包逐项验证并记录全新安装、升级与回滚、旧绑定迁移、会话启动与主动更新。回归使用隔离宿主配置和模拟飞书。用本机实际绑定验证聊天历史、文档读写、发信，以及宿主的批次确认、执行拦截、回读和异常恢复。失败或待核验时暂停发布。
