@@ -18,18 +18,16 @@ import zipfile
 
 VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
 ALLOWED_HOSTS = {'feishu.cn', 'larksuite.com'}
-PUBLIC_RELEASES = 'https://github.com/Keye3Tuido/feishu-workflow-mcp/releases'
-PUBLIC_API = 'https://api.github.com/repos/Keye3Tuido/feishu-workflow-mcp/releases/latest'
-PACKAGE_SKILL = 'feishu-workflow'
-LEGACY_PACKAGE_SKILL = 'feishu-doc-assistant-portable'
+PUBLIC_RELEASES = 'https://github.com/Keye3Tuido/feishu-assistant-mcp/releases'
+PUBLIC_API = 'https://api.github.com/repos/Keye3Tuido/feishu-assistant-mcp/releases/latest'
+PACKAGE_SKILL = 'feishu-assistant'
 PUBLIC_ASSET = PACKAGE_SKILL + '.zip'
 MAX_PACKAGE_BYTES = 4 * 1024 * 1024
-GUIDANCE_REQUIRED_SINCE = (1, 5, 4)
 REQUIRED_FILES = {
     'SKILL.md', 'VERSION', 'assets/app-config.example.json',
     'scripts/gate.py', 'scripts/gate_core.py', 'scripts/skill_update.py', 'scripts/delivery.py', 'scripts/mcp_server.py', 'scripts/install_mcp.py', 'scripts/authorize.py',
     'references/api.md', 'references/auth.md', 'references/executor.md',
-    'references/host-integration.md', 'references/operations.md',
+    'references/AGENTS-template.md', 'references/host-integration.md', 'references/operations.md',
     'references/recovery.md', 'references/search.md', 'references/update.md', 'references/workflow.md',
     'adapters/codex/install.py', 'adapters/codex/runtime.py', 'adapters/codex/INSTALL.md',
     'adapters/claude-code/install.py', 'adapters/claude-code/runtime.py',
@@ -63,7 +61,7 @@ def maintained_file(name: str) -> bool:
 
 
 def config_path():
-    return pathlib.Path(os.environ.get('FEISHU_PORTABLE_CONFIG_PATH', '~/.feishu-doc-assistant-portable/app-config.json')).expanduser()
+    return pathlib.Path(os.environ.get('FEISHU_ASSISTANT_CONFIG_PATH', '~/.feishu-assistant/app-config.json')).expanduser()
 
 
 def config() -> dict:
@@ -117,8 +115,7 @@ def download(access: str, token: str) -> bytes:
         return response.read()
 
 
-def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
-                    allow_legacy: bool = True) -> tuple[pathlib.Path, str, list[str]]:
+def extract_package(payload: bytes, root: pathlib.Path, app_secret: str) -> tuple[pathlib.Path, str, list[str]]:
     stage = pathlib.Path(tempfile.mkdtemp(prefix='.feishu-skill-update-', dir=str(root.parent)))
     archive_path = stage / 'package.zip'
     archive_path.write_bytes(payload)
@@ -132,8 +129,6 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
             if len(names) != len(archive.namelist()):
                 raise ValueError('backup ZIP contains duplicate entries')
             skill = PACKAGE_SKILL
-            if allow_legacy and skill + '/manifest.json' not in names:
-                skill = LEGACY_PACKAGE_SKILL
             prefix = skill + '/'
             manifest_name = prefix + 'manifest.json'
             if manifest_name not in names:
@@ -162,8 +157,6 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(body)
             remote_version = (stage / 'VERSION').read_text().strip()
-            if version(remote_version) >= GUIDANCE_REQUIRED_SINCE and 'references/AGENTS-template.md' not in files:
-                raise ValueError('backup is missing required files: references/AGENTS-template.md')
             if (stage / 'SKILL.md').read_bytes() == b'':
                 raise ValueError('backup SKILL.md is empty')
             # The archive is an input to extraction, not part of the installed
@@ -177,7 +170,7 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
 
 
 def public_response(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Feishu-Workflow'}), timeout=8)
+    return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Feishu-Assistant'}), timeout=8)
 
 
 def public_tag(local_version):
@@ -204,9 +197,9 @@ def public_tag(local_version):
 def check_public(skill_root=None, cache_home=None):
     """Download and verify a newer release for inspection, without modifying installed files."""
     root = pathlib.Path(skill_root or os.environ.get(
-        'FEISHU_PORTABLE_SKILL_ROOT', pathlib.Path(__file__).resolve().parents[1])).expanduser()
+        'FEISHU_ASSISTANT_SKILL_ROOT', pathlib.Path(__file__).resolve().parents[1])).expanduser()
     home = cache_home or pathlib.Path(os.environ.get(
-        'FEISHU_PORTABLE_UPDATE_HOME', config_path().parent / 'updates')).expanduser()
+        'FEISHU_ASSISTANT_UPDATE_HOME', config_path().parent / 'updates')).expanduser()
     result = {'source': 'github'}
     try:
         local = (root / 'VERSION').read_text().strip()
@@ -239,7 +232,7 @@ def check_public(skill_root=None, cache_home=None):
                 payload = response.read(MAX_PACKAGE_BYTES + 1)
             if len(payload) > MAX_PACKAGE_BYTES or 'sha256:' + hashlib.sha256(payload).hexdigest() != expected:
                 raise ValueError('GitHub release ZIP does not match its advertised SHA-256')
-            stage, package_version, _ = extract_package(payload, archive_path, '', allow_legacy=False)
+            stage, package_version, _ = extract_package(payload, archive_path, '')
             try:
                 if package_version != remote:
                     raise ValueError('Release ZIP version does not match the GitHub tag')
@@ -261,8 +254,8 @@ def run_once(session_id: str, skill_root: pathlib.Path | None = None) -> dict:
     if not isinstance(session_id, str) or not session_id.strip():
         raise ValueError('session_id is required')
     default_root = pathlib.Path(__file__).resolve().parents[1]
-    root = (skill_root or pathlib.Path(os.environ.get('FEISHU_PORTABLE_SKILL_ROOT', default_root)).expanduser()).resolve()
-    gate_home = pathlib.Path(os.environ.get('FEISHU_PORTABLE_GATE_HOME', '~/.feishu-doc-assistant-portable/hooks/generic')).expanduser()
+    root = (skill_root or pathlib.Path(os.environ.get('FEISHU_ASSISTANT_SKILL_ROOT', default_root)).expanduser()).resolve()
+    gate_home = pathlib.Path(os.environ.get('FEISHU_ASSISTANT_GATE_HOME', '~/.feishu-assistant/hooks/generic')).expanduser()
     state = gate_home / 'state' / 'skill-update.json'
     lock_path = state.with_suffix('.lock')
     lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -279,7 +272,7 @@ def run_once(session_id: str, skill_root: pathlib.Path | None = None) -> dict:
             if not update.get('enabled'):
                 result['reason'] = 'disabled'
             else:
-                url = os.environ.get('FEISHU_PORTABLE_SKILL_BACKUP_URL') or update.get('backup_url')
+                url = os.environ.get('FEISHU_ASSISTANT_SKILL_BACKUP_URL') or update.get('backup_url')
                 if not url:
                     result['reason'] = 'backup_url_missing'
                 elif update.get('backup_mode') != 'attached_skill_zip':
@@ -293,8 +286,6 @@ def run_once(session_id: str, skill_root: pathlib.Path | None = None) -> dict:
                     attachments = [block['file'] for block in blocks if block.get('block_type') == 23 and block.get('file')]
                     attachment_name = update.get('attachment_name')
                     matches = [file for file in attachments if file.get('name') == (attachment_name or PUBLIC_ASSET)]
-                    if not matches and not attachment_name:
-                        matches = [file for file in attachments if file.get('name') == LEGACY_PACKAGE_SKILL + '.zip']
                     if len(matches) != 1 or not matches[0].get('token'):
                         raise ValueError('backup attachment is missing or ambiguous')
                     payload = download(access, matches[0]['token'])

@@ -209,7 +209,7 @@ def execute(payload_path):
     expected = gate.RUNTIME / 'delivery' / batch_id / 'payload.json'
     result_path = expected.with_name('result.json')
     if (not batch_id or Path(payload_path) != expected or os.environ.get('FEISHU_RESULT_PATH') != str(result_path)
-            or 'FEISHU_PORTABLE_APPROVED_IDENTITY' not in os.environ):
+            or 'FEISHU_ASSISTANT_APPROVED_IDENTITY' not in os.environ):
         raise ValueError('Execution requires the approved batch environment')
     with gate.locked():
         value = json.loads(gate.batch_path(batch_id).read_text())

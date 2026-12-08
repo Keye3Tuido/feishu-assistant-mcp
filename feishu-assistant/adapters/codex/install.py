@@ -3,16 +3,11 @@
 from pathlib import Path
 import argparse, datetime, hashlib, json, os, shlex, sys
 
-HOOK_ID = 'feishu-workflow-confirmation-feedback-gate'
-OLD_BOUND_ID = 'feishu-doc-assistant-confirmation-feedback-gate'
-MANAGED_IDS = (HOOK_ID, OLD_BOUND_ID, 'feishu-doc-assistant-portable-confirmation-feedback-gate')
+HOOK_ID = 'feishu-assistant-confirmation-feedback-gate'
 EVENTS = ('UserPromptSubmit', 'PreToolUse')
-LEGACY_EVENTS = ('SessionStart', 'PostToolUse', 'Stop')
 
-def matches_hook(handler, ids=MANAGED_IDS):
-    return handler.get('statusMessage') in ids or any(
-        hook_id + '.py' in handler.get('command', '') for hook_id in ids
-    )
+def matches_hook(handler):
+    return handler.get('statusMessage') == HOOK_ID or HOOK_ID + '.py' in handler.get('command', '')
 
 def save(path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -24,11 +19,9 @@ def save(path, value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--hook-config', type=Path, required=True, help='Native Codex hooks JSON path')
-    parser.add_argument('--runtime-dir', type=Path, default=Path.home() / '.feishu-doc-assistant-portable/hooks/codex')
+    parser.add_argument('--runtime-dir', type=Path, default=Path.home() / '.feishu-assistant/hooks/codex')
     parser.add_argument('--config', type=Path, help='Private application configuration shared with MCP')
     parser.add_argument('--session', type=Path, help='Private OAuth session shared with MCP')
-    parser.add_argument('--replace-bound-hook', action='store_true',
-                        help='Migrate a locally bound Hook in place, retaining its private binding and runtime state')
     args = parser.parse_args()
     root = args.runtime_dir.expanduser().resolve(); config = args.hook_config.expanduser().resolve()
     source = Path(__file__).resolve().parents[2]
@@ -37,17 +30,9 @@ def main():
     report = json.loads(report_path.read_text()) if report_path.exists() else {}
     if report.get('registration_path') != str(config):
         report = {}
-    prior_handlers = [h for groups in prior.get('hooks', {}).values()
-                      for group in groups for h in group.get('hooks', [])]
-    legacy_bound = any(matches_hook(h, (OLD_BOUND_ID,)) for h in prior_handlers)
-    if legacy_bound and not args.replace_bound_hook:
-        parser.error('Use --replace-bound-hook with both private binding paths and the existing runtime directory')
-    if args.replace_bound_hook:
-        if not (args.config and args.session and any(matches_hook(h, (HOOK_ID, OLD_BOUND_ID)) for h in prior_handlers)):
-            parser.error('Replacing the bound Hook requires its existing registration and both private binding paths')
     binding_paths = dict(report.get('binding_paths', {}))
     binding_paths.update({key: str(path.expanduser().resolve())
-                          for key, path in [('FEISHU_PORTABLE_CONFIG_PATH', args.config), ('FEISHU_PORTABLE_SESSION_PATH', args.session)]
+                          for key, path in [('FEISHU_ASSISTANT_CONFIG_PATH', args.config), ('FEISHU_ASSISTANT_SESSION_PATH', args.session)]
                           if path is not None})
     files = {HOOK_ID + '.py': (source / 'adapters/codex/runtime.py').read_bytes(), 'gate_core.py': (source / 'scripts/gate_core.py').read_bytes()}
     for name, body in files.items(): compile(body, name, 'exec')
@@ -57,7 +42,7 @@ def main():
     pin.mkdir(parents=True, exist_ok=True, mode=0o700)
     def registration_fingerprint(value):
         relevant = {}
-        for event in (*EVENTS, *LEGACY_EVENTS):
+        for event in EVENTS:
             relevant[event] = []
             for group in value.get('hooks', {}).get(event, []):
                 selected = [handler for handler in group.get('hooks', []) if matches_hook(handler)]
@@ -86,8 +71,8 @@ def main():
         'try:',
         ' code={name:(pin/name).read_bytes() for name in expected}',
         ' if any(hashlib.sha256(code[name]).hexdigest()!=expected[name] for name in expected): raise ValueError("Hook implementation checksum mismatch")',
-        ' os.environ["FEISHU_PORTABLE_GATE_HOME"]=str(root)',
-        ' os.environ["FEISHU_PORTABLE_HOOK_ID"]=' + repr(HOOK_ID),
+        ' os.environ["FEISHU_ASSISTANT_GATE_HOME"]=str(root)',
+        ' os.environ["FEISHU_ASSISTANT_HOOK_ID"]=' + repr(HOOK_ID),
         *(' os.environ[' + repr(key) + ']=' + repr(path) for key, path in binding_paths.items()),
         ' sys.path.insert(0,str(root))',
         ' core=types.ModuleType("gate_core");core.__file__=str(root/"gate_core.py");sys.modules["gate_core"]=core',
@@ -104,16 +89,6 @@ def main():
         ' sys.exit(2)',
     ])
     command = shlex.quote(sys.executable) + ' -c ' + shlex.quote(loader)
-    for event in LEGACY_EVENTS:
-        groups = prior.get('hooks', {}).get(event, [])
-        for group in groups:
-            group['hooks'] = [handler for handler in group.get('hooks', []) if not matches_hook(handler)]
-        if event in prior.get('hooks', {}):
-            remaining = [group for group in groups if group.get('hooks')]
-            if remaining:
-                prior['hooks'][event] = remaining
-            else:
-                del prior['hooks'][event]
     for event in EVENTS:
         groups = prior.setdefault('hooks', {}).setdefault(event, [])
         matches = [h for g in groups for h in g.get('hooks', []) if matches_hook(h)]

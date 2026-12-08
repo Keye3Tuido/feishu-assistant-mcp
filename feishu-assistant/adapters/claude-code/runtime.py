@@ -3,15 +3,15 @@
 from pathlib import Path
 import hashlib, json, os, sys, time
 HERE = Path(__file__).resolve().parent
-os.environ['FEISHU_PORTABLE_GATE_HOME'] = str(HERE if (HERE / 'gate_core.py').is_file() else Path.home() / '.feishu-doc-assistant-portable/hooks/claude-code')
+os.environ['FEISHU_ASSISTANT_GATE_HOME'] = str(HERE if (HERE / 'gate_core.py').is_file() else Path.home() / '.feishu-assistant/hooks/claude-code')
 source = HERE if (HERE / 'gate_core.py').is_file() else HERE.parents[1] / 'scripts'
 sys.path.insert(0, str(source))
 sys.path.insert(0, str(HERE))
-if not os.environ.get('FEISHU_PORTABLE_HOOK_ID') and (HERE / 'installation.json').is_file():
+if not os.environ.get('FEISHU_ASSISTANT_HOOK_ID') and (HERE / 'installation.json').is_file():
     installation = json.loads((HERE / 'installation.json').read_text())
     if installation.get('runtime_path') == str(Path(__file__).resolve()):
-        os.environ['FEISHU_PORTABLE_HOOK_ID'] = installation['hook_id']
-        for key in ('FEISHU_PORTABLE_CONFIG_PATH', 'FEISHU_PORTABLE_SESSION_PATH'):
+        os.environ['FEISHU_ASSISTANT_HOOK_ID'] = installation['hook_id']
+        for key in ('FEISHU_ASSISTANT_CONFIG_PATH', 'FEISHU_ASSISTANT_SESSION_PATH'):
             if key in installation.get('binding_paths', {}):
                 os.environ[key] = installation['binding_paths'][key]
 import gate_core as core

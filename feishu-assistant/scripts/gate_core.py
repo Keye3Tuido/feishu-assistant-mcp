@@ -2,12 +2,12 @@
 """Host-independent Feishu approval, execution, and feedback engine."""
 import ast, contextlib, datetime, fcntl, hashlib, json, os, pathlib, re, shlex, shutil, string, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
-HOOK_ID = os.environ.get('FEISHU_PORTABLE_HOOK_ID', 'feishu-workflow-confirmation-feedback-gate')
+HOOK_ID = os.environ.get('FEISHU_ASSISTANT_HOOK_ID', 'feishu-assistant-confirmation-feedback-gate')
 VERSION = 3
-ROOT = pathlib.Path(os.environ.get('FEISHU_PORTABLE_GATE_HOME', pathlib.Path.home() / '.feishu-doc-assistant-portable/hooks/generic')).expanduser().resolve()
-CONFIG = pathlib.Path(os.environ.get('FEISHU_PORTABLE_CONFIG_PATH', pathlib.Path.home() / '.feishu-doc-assistant-portable/app-config.json')).expanduser()
-SESSION = pathlib.Path(os.environ.get('FEISHU_PORTABLE_SESSION_PATH', pathlib.Path.home() / '.feishu-doc-assistant-portable/session.json')).expanduser()
-ENTRYPOINT = pathlib.Path(os.environ.get('FEISHU_PORTABLE_GATE_ENTRY', pathlib.Path(__file__).with_name('gate.py'))).expanduser().resolve()
+ROOT = pathlib.Path(os.environ.get('FEISHU_ASSISTANT_GATE_HOME', pathlib.Path.home() / '.feishu-assistant/hooks/generic')).expanduser().resolve()
+CONFIG = pathlib.Path(os.environ.get('FEISHU_ASSISTANT_CONFIG_PATH', pathlib.Path.home() / '.feishu-assistant/app-config.json')).expanduser()
+SESSION = pathlib.Path(os.environ.get('FEISHU_ASSISTANT_SESSION_PATH', pathlib.Path.home() / '.feishu-assistant/session.json')).expanduser()
+ENTRYPOINT = pathlib.Path(os.environ.get('FEISHU_ASSISTANT_GATE_ENTRY', pathlib.Path(__file__).with_name('gate.py'))).expanduser().resolve()
 RUNTIME = ROOT / 'state'
 TERMINAL = {'complete', 'partial', 'failed', 'cancelled', 'expired'}
 RECOVERY = 'needs_ai_recovery'
@@ -741,8 +741,8 @@ def local_credentials(plan=None):
 
 
 def credentials(plan=None):
-    if plan is None and 'FEISHU_PORTABLE_APPROVED_IDENTITY' in os.environ:
-        plan = json.loads(os.environ['FEISHU_PORTABLE_APPROVED_IDENTITY'])
+    if plan is None and 'FEISHU_ASSISTANT_APPROVED_IDENTITY' in os.environ:
+        plan = json.loads(os.environ['FEISHU_ASSISTANT_APPROVED_IDENTITY'])
     lock = SESSION.with_suffix('.lock')
     with lock.open('a') as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -1035,7 +1035,7 @@ def run(batch_id, resume=False):
         binding = {'app_id': plan['app_id'], 'identity': plan['identity']}
         completed = subprocess.run(value['plan']['argv'], shell=False, capture_output=True, timeout=300,
                                    env={**os.environ, 'FEISHU_APPROVED_BATCH': batch_id,
-                                        'FEISHU_PORTABLE_APPROVED_IDENTITY': canonical(binding),
+                                        'FEISHU_ASSISTANT_APPROVED_IDENTITY': canonical(binding),
                                         'FEISHU_RESULT_PATH': str(result_path)})
         output = {'returncode': completed.returncode, 'stdout': completed.stdout.decode(errors='replace'), 'stderr': completed.stderr.decode(errors='replace')}
         save(path.with_suffix('.execution-attempt-' + str(value['attempt']) + '.json'), output)
@@ -1103,7 +1103,7 @@ def hook(event):
     if name == 'before_tool':
         tool = event.get('tool_name', '')
         args = event.get('tool_input', {})
-        workflow_tool = re.fullmatch(r'mcp__feishu[-_]workflow__([a-z_]+)', tool)
+        workflow_tool = re.fullmatch(r'mcp__feishu[-_]assistant__([a-z_]+)', tool)
         if workflow_tool and workflow_tool[1] in {
             'binding_status', 'check_updates', 'search_documents', 'search_messages', 'get_document',
             'list_document_blocks', 'delivery_status', 'prepare_delivery', 'apply_delivery',
@@ -1113,7 +1113,7 @@ def hook(event):
                 'prepare_delivery', 'apply_delivery', 'reconcile_delivery',
                 'finalize_delivery', 'retry_delivery_feedback',
             } and (not isinstance(args, dict) or args.get('session_id') != sid):
-                return decision(name, '飞书工作流只能使用当前宿主会话。')
+                return decision(name, '飞书助手只能使用当前宿主会话。')
             # The registered stdio server verifies approval before any remote mutation.
             return {}
         if tool.lower() in {'exec', 'functions.exec'}:

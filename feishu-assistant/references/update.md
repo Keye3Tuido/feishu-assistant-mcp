@@ -2,9 +2,9 @@
 
 ## GitHub 公开版本
 
-宿主加载[会话规则](AGENTS-template.md)后，按规则在每次新会话开始检查 GitHub 最新发布并下载新版 ZIP。用户主动要求检查时，直接调用 `check_updates` 或运行 `python3 scripts/skill_update.py --check-public`。下载校验发布 SHA-256、ZIP 清单、文件摘要和版本号后写入本机缓存，默认目录为 `~/.feishu-doc-assistant-portable/updates`。已有同版且校验通过的缓存可直接复用。公开包保留为 ZIP，可在核对本地约定后安装；检查和下载不覆盖已安装的技能。
+宿主加载[会话规则](AGENTS-template.md)后，按规则在每次新会话开始检查 GitHub 最新发布并下载新版 ZIP。用户主动要求检查时，直接调用 `check_updates` 或运行 `python3 scripts/skill_update.py --check-public`。下载校验发布 SHA-256、ZIP 清单、文件摘要和版本号后写入本机缓存，默认目录为 `~/.feishu-assistant/updates`。已有同版且校验通过的缓存可直接复用。公开包保留为 ZIP，可在核对本地约定后安装；检查和下载不覆盖已安装的技能。
 
-若 Codex 要求批准 MCP 调用，可在允许访问 GitHub 的宿主中运行本地更新器，或在 Codex 配置中为这一项工具单独设置 `mcp_servers.feishu-workflow.tools.check_updates.approval_mode = "approve"`。这项配置针对公开版本检查和本地缓存。飞书写入和机器人发信继续按原生 Hook 的批次确认执行。
+若 Codex 要求批准 MCP 调用，可在允许访问 GitHub 的宿主中运行本地更新器，或在 Codex 配置中为这一项工具单独设置 `mcp_servers.feishu-assistant.tools.check_updates.approval_mode = "approve"`。这项配置针对公开版本检查和本地缓存。飞书写入和机器人发信继续按原生 Hook 的批次确认执行。
 
 ## 自有飞书备份
 
@@ -12,7 +12,7 @@
 
 ## 更新来源
 
-私有配置 `FEISHU_PORTABLE_CONFIG_PATH`（默认 `~/.feishu-doc-assistant-portable/app-config.json`）包含：
+私有配置 `FEISHU_ASSISTANT_CONFIG_PATH`（默认 `~/.feishu-assistant/app-config.json`）包含：
 
 ```json
 {
@@ -20,20 +20,20 @@
     "enabled": true,
     "backup_url": "<自有飞书文档或知识库链接>",
     "backup_mode": "attached_skill_zip",
-    "attachment_name": "feishu-workflow.zip"
+    "attachment_name": "feishu-assistant.zip"
   }
 }
 ```
 
-分发包默认 `enabled: false`、`backup_url: ""`。只有安装者启用并填写自己的备份链接后才会联网检查。`FEISHU_PORTABLE_SKILL_BACKUP_URL` 可覆盖已配置的链接，也可为已启用的更新提供链接。若需要保留本地改写，将改写纳入自有备份或保持自动更新关闭。
+分发包默认 `enabled: false`、`backup_url: ""`。只有安装者启用并填写自己的备份链接后才会联网检查。`FEISHU_ASSISTANT_SKILL_BACKUP_URL` 可覆盖已配置的链接，也可为已启用的更新提供链接。若需要保留本地改写，将改写纳入自有备份或保持自动更新关闭。
 
 将符合下述格式的 ZIP 作为附件放入自有飞书文档。更新使用当前用户已有的文档及附件读取授权。
 
 ## 标准备份
 
-附件为 ZIP，所有文件位于 `feishu-workflow/`，包括 `SKILL.md`、`VERSION` 和 `manifest.json`。清单含 `skill: "feishu-workflow"`、`layout_version: 1` 和 `files`；`files` 将相对路径映射到文件的 SHA-256。
+附件为 ZIP，所有文件位于 `feishu-assistant/`，包括 `SKILL.md`、`VERSION` 和 `manifest.json`。清单含 `skill: "feishu-assistant"`、`layout_version: 1` 和 `files`；`files` 将相对路径映射到文件的 SHA-256。
 
-旧的自有备份仍可读取。已配置的附件名优先。未指定时先查找 `feishu-workflow.zip`，缺失时再查找旧名 `feishu-doc-assistant-portable.zip`。
+默认使用 `feishu-assistant.zip`。可指定其他附件名，ZIP 内部目录及清单仍须使用 `feishu-assistant`。
 
 更新器解析固定飞书链接，读取完整文档块分页，按附件名定位唯一附件。下载后检查 ZIP 完整性、重复项、安全路径和文件摘要，并要求清单包含技能入口、配置模板、全部业务参考、通用执行器、更新脚本及两套宿主适配。版本来自 `VERSION`，按 `主版本.次版本.修订版本` 比较，仅远端更高时更新。
 

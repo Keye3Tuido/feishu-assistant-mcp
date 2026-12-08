@@ -1,4 +1,4 @@
-"""Install the stdio Feishu Workflow MCP in an isolated local Python environment."""
+"""Install the stdio Feishu Assistant MCP in an isolated local Python environment."""
 import argparse
 import fcntl
 import json
@@ -11,7 +11,7 @@ import tempfile
 
 SOURCE = Path(__file__).resolve().parents[1]
 MCP_DEPENDENCY = 'mcp==2.3.0'
-NAME = 'feishu-workflow'
+NAME = 'feishu-assistant'
 
 
 def save_text(path, content):
@@ -28,14 +28,14 @@ def save_text(path, content):
 
 def claude_registration(path, interpreter, script, env, overrides):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with path.with_name('.feishu-workflow-mcp.lock').open('a') as lock:
+    with path.with_name('.feishu-assistant-mcp.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         config = json.loads(path.read_text()) if path.exists() else {}
         servers = config.setdefault('mcpServers', {})
         previous = servers.get(NAME, {})
         if NAME in servers and (not isinstance(previous, dict) or previous.get('type', 'stdio') != 'stdio'
                                 or not any(Path(arg).name == 'mcp_server.py' for arg in previous.get('args', []))):
-            raise ValueError('Existing user-scoped feishu-workflow server is not this project\'s stdio registration')
+            raise ValueError('Existing user-scoped feishu-assistant server is not this project\'s stdio registration')
         binding = {**env, **previous.get('env', {}), **overrides}
         desired = {**previous, 'type': 'stdio', 'command': str(interpreter), 'args': [str(script)], 'env': binding}
         if desired != previous:
@@ -44,21 +44,21 @@ def claude_registration(path, interpreter, script, env, overrides):
 
 
 def install_guidance(path):
-    start = '<!-- feishu-workflow:start -->'
-    end = '<!-- feishu-workflow:end -->'
+    start = '<!-- feishu-assistant:start -->'
+    end = '<!-- feishu-assistant:end -->'
     template = (SOURCE / 'references/AGENTS-template.md').read_text()
     guidance = template.replace('<FEISHU_SKILL_ROOT>', str(SOURCE)).strip()
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with path.with_name('.feishu-workflow-guidance.lock').open('a') as lock:
+    with path.with_name('.feishu-assistant-guidance.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         existing = path.read_text() if path.exists() else ''
         if existing.count(start) != existing.count(end) or existing.count(start) > 1:
-            raise ValueError('Feishu Workflow guidance markers are invalid in ' + str(path))
+            raise ValueError('Feishu Assistant guidance markers are invalid in ' + str(path))
         if start in existing:
             prefix, remainder = existing.split(start, 1)
             if end in prefix:
-                raise ValueError('Feishu Workflow guidance markers are out of order in ' + str(path))
+                raise ValueError('Feishu Assistant guidance markers are out of order in ' + str(path))
             _, suffix = remainder.split(end, 1)
             desired = prefix + guidance + suffix
         else:
@@ -71,7 +71,7 @@ def install_guidance(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', required=True, choices=('codex', 'claude-code'))
-    parser.add_argument('--state-dir', type=Path, default=Path.home() / '.feishu-doc-assistant-portable')
+    parser.add_argument('--state-dir', type=Path, default=Path.home() / '.feishu-assistant')
     parser.add_argument('--gate-home', type=Path)
     parser.add_argument('--config', type=Path)
     parser.add_argument('--session', type=Path)
@@ -84,11 +84,11 @@ def main():
     root = args.state_dir.expanduser().resolve()
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
     env = {
-        'FEISHU_PORTABLE_GATE_HOME': args.gate_home or root / 'hooks' / args.host,
-        'FEISHU_PORTABLE_CONFIG_PATH': args.config or root / 'app-config.json',
-        'FEISHU_PORTABLE_SESSION_PATH': args.session or root / 'session.json',
+        'FEISHU_ASSISTANT_GATE_HOME': args.gate_home or root / 'hooks' / args.host,
+        'FEISHU_ASSISTANT_CONFIG_PATH': args.config or root / 'app-config.json',
+        'FEISHU_ASSISTANT_SESSION_PATH': args.session or root / 'session.json',
     }
-    venv = root / 'workflow-mcp' / 'venv'
+    venv = root / 'mcp' / 'venv'
     interpreter = venv / 'bin' / 'python'
     if uv := shutil.which('uv'):
         if not interpreter.is_file():
@@ -114,8 +114,8 @@ def main():
         host_home = Path(custom_home).expanduser() if custom_home else Path.home() / '.claude'
         settings = (host_home if custom_home else Path.home()) / '.claude.json'
         overrides = {key: env[key] for key, value in (
-            ('FEISHU_PORTABLE_GATE_HOME', args.gate_home), ('FEISHU_PORTABLE_CONFIG_PATH', args.config),
-            ('FEISHU_PORTABLE_SESSION_PATH', args.session),
+            ('FEISHU_ASSISTANT_GATE_HOME', args.gate_home), ('FEISHU_ASSISTANT_CONFIG_PATH', args.config),
+            ('FEISHU_ASSISTANT_SESSION_PATH', args.session),
         ) if value is not None}
         claude_registration(settings.resolve(), interpreter, script, env, overrides)
         install_guidance(host_home / 'CLAUDE.md')

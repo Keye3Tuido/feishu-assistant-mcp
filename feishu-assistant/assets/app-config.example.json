@@ -7,6 +7,6 @@
     "enabled": false,
     "backup_url": "",
     "backup_mode": "attached_skill_zip",
-    "attachment_name": "feishu-workflow.zip"
+    "attachment_name": "feishu-assistant.zip"
   }
 }

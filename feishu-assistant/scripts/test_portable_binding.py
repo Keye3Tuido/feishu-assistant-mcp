@@ -120,7 +120,7 @@ class BackupTests(unittest.TestCase):
     def test_private_update_archives_old_skill_outside_discovery_and_restores_on_failure(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             base = Path(directory).resolve()
-            root = base / 'skills' / 'feishu-workflow'
+            root = base / 'skills' / 'feishu-assistant'
             root.mkdir(parents=True)
             (root / 'SKILL.md').write_text('old skill')
             (root / 'VERSION').write_text('1.5.3')
@@ -131,8 +131,8 @@ class BackupTests(unittest.TestCase):
                 'enabled': True, 'backup_url': 'fixture', 'backup_mode': 'attached_skill_zip',
             }}))
             stack.enter_context(patch.dict(os.environ, {
-                'FEISHU_PORTABLE_CONFIG_PATH': str(config_path),
-                'FEISHU_PORTABLE_GATE_HOME': str(private / 'hooks'),
+                'FEISHU_ASSISTANT_CONFIG_PATH': str(config_path),
+                'FEISHU_ASSISTANT_GATE_HOME': str(private / 'hooks'),
             }))
             stack.enter_context(patch.object(gate, 'credentials', return_value=({}, {'tokens': {'access_token': 'fixture'}})))
             stack.enter_context(patch.object(update, 'document_id_from_url', return_value='doc1'))
@@ -170,10 +170,10 @@ class BackupTests(unittest.TestCase):
         files = {name: b'fixture' for name in update.REQUIRED_FILES}
         files['references/AGENTS-template.md'] = b'fixture'
         files['VERSION'] = b'99.0.0'
-        manifest = {'skill': 'feishu-workflow', 'layout_version': 1, 'files': {
+        manifest = {'skill': 'feishu-assistant', 'layout_version': 1, 'files': {
             name: hashlib.sha256(body).hexdigest() for name, body in files.items()
         }}
-        prefix = 'feishu-workflow/'
+        prefix = 'feishu-assistant/'
         zipped = io.BytesIO()
         with zipfile.ZipFile(zipped, 'w') as package:
             for name, body in files.items():
@@ -200,11 +200,11 @@ class BackupTests(unittest.TestCase):
 
     def test_incomplete_self_consistent_backup_is_rejected(self):
         files = {'SKILL.md': b'# Test', 'VERSION': b'99.0.0'}
-        manifest = {'skill': 'feishu-doc-assistant-portable', 'layout_version': 1, 'files': {
+        manifest = {'skill': 'feishu-assistant', 'layout_version': 1, 'files': {
             name: hashlib.sha256(body).hexdigest() for name, body in files.items()
         }}
         payload = io.BytesIO()
-        prefix = 'feishu-doc-assistant-portable/'
+        prefix = 'feishu-assistant/'
         with zipfile.ZipFile(payload, 'w') as package:
             for name, body in files.items():
                 package.writestr(prefix + name, body)
@@ -212,5 +212,8 @@ class BackupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, 'required'):
                 update.extract_package(payload.getvalue(), Path(directory) / 'installed', '')
+            old_package = io.BytesIO()
+            with zipfile.ZipFile(old_package, 'w') as package:
+                package.writestr('feishu-workflow/manifest.json', json.dumps(manifest))
             with self.assertRaisesRegex(ValueError, 'no manifest'):
-                update.extract_package(payload.getvalue(), Path(directory) / 'installed', '', allow_legacy=False)
+                update.extract_package(old_package.getvalue(), Path(directory) / 'installed', '')

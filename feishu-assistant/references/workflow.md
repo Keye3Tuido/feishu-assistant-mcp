@@ -1,4 +1,4 @@
-# Feishu Workflow
+# Feishu Assistant
 
 服务由宿主按需启动，通过本机 stdio 连接。使用 Python 3.10+，依赖安装在私有目录。原有 CLI、机器人和用户 OAuth 继续适用。
 
@@ -11,9 +11,9 @@ python3 scripts/install_mcp.py --host codex
 python3 scripts/install_mcp.py --host claude-code
 ```
 
-自定义安装可传 `--config`、`--session` 和 `--gate-home`。MCP 与宿主 Hook 使用同一套私有配置、用户会话和批次目录。Codex 默认使用 `~/.feishu-doc-assistant-portable/hooks/codex`，Claude Code 默认使用 `~/.feishu-doc-assistant-portable/hooks/claude-code`。
+自定义安装可传 `--config`、`--session` 和 `--gate-home`。MCP 与宿主 Hook 使用同一套私有配置、用户会话和批次目录。Codex 默认使用 `~/.feishu-assistant/hooks/codex`，Claude Code 默认使用 `~/.feishu-assistant/hooks/claude-code`。
 
-先调用 `binding_status` 检查本地配置，再用 `verify=true` 回读已绑定用户并检查应用令牌。飞书写入和机器人回执需要按[宿主接入](host-integration.md)安装并核验对应 Hook。已有较旧的 portable Hook 时，用随包安装器更新，再按宿主流程复核信任。
+先调用 `binding_status` 检查本地配置，再用 `verify=true` 回读已绑定用户并检查应用令牌。飞书写入和机器人回执需要按[宿主接入](host-integration.md)安装并核验对应 Hook。
 
 `search_documents` 和 `search_messages` 可并行调用，按各自返回的 `has_more` 和 `page_token` 续页。`get_document` 读 Docx 正文，`list_document_blocks` 列出 Docx 块 ID。
 

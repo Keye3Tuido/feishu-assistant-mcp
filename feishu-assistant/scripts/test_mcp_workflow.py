@@ -25,8 +25,8 @@ from pathlib import Path
 import urllib.request
 
 def reply(req, timeout):
-    if req.full_url == 'https://api.github.com/repos/Keye3Tuido/feishu-workflow-mcp/releases/latest':
-        return Reply({'tag_name': 'v1.5.4'})
+    if req.full_url == 'https://api.github.com/repos/Keye3Tuido/feishu-assistant-mcp/releases/latest':
+        return Reply({'tag_name': 'v2.0.0'})
     path = req.full_url.split('/open-apis', 1)[1]
     method = req.get_method()
     state_file = Path(os.environ['WORKFLOW_TEST_STATE'])
@@ -117,35 +117,25 @@ class MCPWorkflowTests(unittest.TestCase):
         state.write_text(json.dumps({'identity': identity, 'revision': 7, 'text': 'old', 'writes': 0,
                                      'receipts': 0, 'requests': []}))
         env = {**os.environ, 'PYTHONPATH': str(scripts), 'WORKFLOW_TEST_STATE': str(state),
-               'FEISHU_PORTABLE_CONFIG_PATH': str(config), 'FEISHU_PORTABLE_SESSION_PATH': str(session)}
+               'FEISHU_ASSISTANT_CONFIG_PATH': str(config), 'FEISHU_ASSISTANT_SESSION_PATH': str(session)}
         setup = subprocess.run([sys.executable, str(scripts / 'delivery.py'), 'bind', str(root),
                                 'https://example.feishu.cn/docx/doc1', 'block1'],
                                env=env, capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(setup.stdout)['revision'], 7)
         hook_home = root / 'hooks'
         hook_config = root / 'hooks.json'
-        hook_id = 'feishu-workflow-confirmation-feedback-gate'
-        old_hook_id = 'feishu-doc-assistant-confirmation-feedback-gate'
+        hook_id = 'feishu-assistant-confirmation-feedback-gate'
         hook_config.write_text(json.dumps({'hooks': {'UserPromptSubmit': [
-            {'hooks': [{'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id, 'enabled': False}]},
+            {'hooks': [{'type': 'command', 'command': 'configured-command', 'statusMessage': hook_id, 'enabled': False}]},
             {'hooks': [{'type': 'command', 'command': 'unrelated.py'}]},
-        ], 'SessionStart': [{'hooks': [
-            {'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id},
-            {'type': 'command', 'command': 'unrelated-start.py'},
-        ]}], 'Stop': [{'hooks': [{'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id}]}],
-            'PostToolUse': [{'matcher': '.*', 'hooks': [
-                {'type': 'command', 'command': 'old-command', 'statusMessage': old_hook_id},
-            ]}]}}))
+        ], 'SessionStart': [{'hooks': [{'type': 'command', 'command': 'unrelated-start.py'}]}]}}))
         codex_install = [sys.executable, str(installed / 'adapters/codex/install.py'),
                          '--hook-config', str(hook_config), '--runtime-dir', str(hook_home)]
-        refused = subprocess.run(codex_install, env=env, capture_output=True)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn(old_hook_id, hook_config.read_text())
         state_dir = hook_home / 'state'
         state_dir.mkdir(parents=True)
         marker = state_dir / 'migration-marker'
         marker.write_text('preserve me')
-        subprocess.run(codex_install + ['--replace-bound-hook', '--config', str(config), '--session', str(session)],
+        subprocess.run(codex_install + ['--config', str(config), '--session', str(session)],
                        env=env, capture_output=True, check=True)
         repeat = subprocess.run(codex_install, env=env, capture_output=True, text=True, check=True)
         self.assertFalse(json.loads(repeat.stdout)['changed'])
@@ -160,14 +150,13 @@ class MCPWorkflowTests(unittest.TestCase):
         for event in ('UserPromptSubmit', 'PreToolUse'):
             groups = handlers[event]
             self.assertEqual(groups[0]['hooks'][0]['statusMessage'], hook_id)
-            self.assertNotIn(old_hook_id, groups[0]['hooks'][0]['command'])
         request = root / 'read.json'
         request.write_text(json.dumps({'path': '/docx/v1/documents/doc1/raw_content'}))
-        cli_env = {key: value for key, value in env.items() if not key.startswith('FEISHU_PORTABLE_')}
+        cli_env = {key: value for key, value in env.items() if not key.startswith('FEISHU_ASSISTANT_')}
         cli_read = subprocess.run([sys.executable, str(hook_home / (hook_id + '.py')), 'read', str(request)],
                                   env=cli_env, capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(cli_read.stdout)['data']['content'], 'old')
-        env['FEISHU_PORTABLE_GATE_HOME'] = str(hook_home)
+        env['FEISHU_ASSISTANT_GATE_HOME'] = str(hook_home)
         params = StdioServerParameters(command=sys.executable, args=[str(scripts / 'mcp_server.py')], env=env)
 
         def read_state():
@@ -186,12 +175,10 @@ class MCPWorkflowTests(unittest.TestCase):
         claude_home = root / 'claude-hooks'
         claude_config = root / 'claude.json'
         claude_config.write_text(json.dumps({'hooks': {'SessionStart': [{'hooks': [
-            {'type': 'command', 'command': 'python /tmp/' + old_hook_id + '.py'},
             {'type': 'command', 'command': 'unrelated.py'},
         ]}]}}))
         claude_install = [sys.executable, str(installed / 'adapters/claude-code/install.py'),
                           '--hook-config', str(claude_config), '--runtime-dir', str(claude_home)]
-        self.assertNotEqual(subprocess.run(claude_install, env=env, capture_output=True).returncode, 0)
         subprocess.run(claude_install + ['--config', str(config), '--session', str(session)],
                        env=env, capture_output=True, check=True)
         repeat = subprocess.run(claude_install, env=env, capture_output=True, text=True, check=True)
@@ -212,7 +199,7 @@ class MCPWorkflowTests(unittest.TestCase):
 
         async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
             hello = await client.initialize()
-            self.assertEqual(hello.server_info.name, 'feishu-workflow')
+            self.assertEqual(hello.server_info.name, 'feishu-assistant')
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             self.assertEqual(len(tools), 12)
             self.assertTrue(tools['delivery_status'].annotations.read_only_hint)
@@ -249,9 +236,9 @@ class MCPWorkflowTests(unittest.TestCase):
 
             preview = await prepare('ready')
             self.assertIn('old', preview['preview'])
-            self.assertEqual(native('PreToolUse', tool_name='mcp__feishu-workflow__prepare_delivery',
+            self.assertEqual(native('PreToolUse', tool_name='mcp__feishu-assistant__prepare_delivery',
                                     tool_input={'session_id': 'host-session'}), {})
-            denied = native('PreToolUse', tool_name='mcp__feishu-workflow__apply_delivery',
+            denied = native('PreToolUse', tool_name='mcp__feishu-assistant__apply_delivery',
                             tool_input={'session_id': 'other'})
             self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
             before = read_state()['requests']

@@ -1,9 +1,9 @@
 ---
-name: feishu-workflow
+name: feishu-assistant
 description: 适用于已在本地绑定自有飞书应用的文档、知识库、云盘、表格、聊天和通讯录任务，以及机器人发信、应用注册、本地绑定和项目交付同步。
 ---
 
-# Feishu Workflow
+# Feishu Assistant
 
 通过飞书官方 API 操作当前用户有权访问的资料。读取和文件管理使用用户身份，发信使用本机绑定的飞书应用机器人。AI 负责理解目标、组织操作、核验结果和完成反馈；脚本提供基础工具，原生 Hook 负责确认边界和状态持久化。
 
@@ -11,7 +11,7 @@ description: 适用于已在本地绑定自有飞书应用的文档、知识库�
 
 Claude Code 加载技能时可解析当前会话 ID `${CLAUDE_SESSION_ID}`。Codex 使用当前 `CODEX_THREAD_ID`。进行批次操作时，以当前宿主解析出的真实 ID 为准。
 
-首次使用按[应用与授权](references/auth.md)配置自有企业的飞书自建应用，完成本人 OAuth，并核对登录企业与应用身份。真实配置默认放在 `~/.feishu-doc-assistant-portable/app-config.json`。执行飞书写入、业务发信或自动完成反馈前，按[宿主接入](references/host-integration.md)安装并核验对应的原生 Hook。
+首次使用按[应用与授权](references/auth.md)配置自有企业的飞书自建应用，完成本人 OAuth，并核对登录企业与应用身份。真实配置默认放在 `~/.feishu-assistant/app-config.json`。执行飞书写入、业务发信或自动完成反馈前，按[宿主接入](references/host-integration.md)安装并核验对应的原生 Hook。
 
 使用本地 MCP 或项目交付同步时按[工作流指南](references/workflow.md)安装及绑定项目。
 
@@ -78,4 +78,4 @@ Claude Code 加载技能时可解析当前会话 ID `${CLAUDE_SESSION_ID}`。Cod
 - `adapters/<host>/`：宿主原生事件、阻断输出和安装注册。随包提供 Codex 和 Claude Code 适配。
 - `assets/app-config.example.json`：可分发配置模板。
 
-Hook 固定 ID 为 `feishu-workflow-confirmation-feedback-gate`，策略版本为 `3`。静态检查无法证明任意动态脚本及持久浏览器会话的全部行为，宿主启动失败或超时也可能放行；记录实际覆盖范围，不将其描述为不可绕过的安全隔离。
+Hook 固定 ID 为 `feishu-assistant-confirmation-feedback-gate`，策略版本为 `3`。静态检查无法证明任意动态脚本及持久浏览器会话的全部行为，宿主启动失败或超时也可能放行；记录实际覆盖范围，不将其描述为不可绕过的安全隔离。

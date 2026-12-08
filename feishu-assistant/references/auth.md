@@ -12,12 +12,12 @@
 在解压后的技能目录运行以下命令。首次安装时复制模板，已有私有配置时直接编辑现有文件。
 
 ```bash
-mkdir -p -m 700 "$HOME/.feishu-doc-assistant-portable"
-cp -n assets/app-config.example.json "$HOME/.feishu-doc-assistant-portable/app-config.json"
-chmod 600 "$HOME/.feishu-doc-assistant-portable/app-config.json"
+mkdir -p -m 700 "$HOME/.feishu-assistant"
+cp -n assets/app-config.example.json "$HOME/.feishu-assistant/app-config.json"
+chmod 600 "$HOME/.feishu-assistant/app-config.json"
 ```
 
-在私有配置填写 `app_id` 和 `app_secret`。首次绑定可保留模板的 `tenant_key`，OAuth 会在本人核对企业后保存实际值。可用 `FEISHU_PORTABLE_CONFIG_PATH`、`FEISHU_PORTABLE_SESSION_PATH` 指定其他私有路径。
+在私有配置填写 `app_id` 和 `app_secret`。首次绑定可保留模板的 `tenant_key`，OAuth 会在本人核对企业后保存实际值。可用 `FEISHU_ASSISTANT_CONFIG_PATH`、`FEISHU_ASSISTANT_SESSION_PATH` 指定其他私有路径。
 
 在终端启动授权。以下以只读文档为例，每项实际需要的用户权限分别传一个 `--scope`，脚本会请求 `offline_access`。
 
@@ -62,7 +62,7 @@ python3 scripts/authorize.py --scope docx:document:readonly
 }
 ```
 
-1. 每次任务读取 `FEISHU_PORTABLE_SESSION_PATH` 指定的缓存，默认 `~/.feishu-doc-assistant-portable/session.json`。文件仅本人可读写，原子替换，并用选中会话文件对应的 `SESSION.with_suffix('.lock')` 系统锁防止并发刷新。保留有效缓存。
+1. 每次任务读取 `FEISHU_ASSISTANT_SESSION_PATH` 指定的缓存，默认 `~/.feishu-assistant/session.json`。文件仅本人可读写，原子替换，并用选中会话文件对应的 `SESSION.with_suffix('.lock')` 系统锁防止并发刷新。保留有效缓存。
 2. 距到期不足 90 秒时，`POST /authen/v2/oauth/token`，用 `grant_type=refresh_token`、`refresh_token`、`client_id/client_secret` 刷新；先持久化新凭证及 `expires_at=当前时间+expires_in`，未返回新 refresh token 则保留原值。
 3. 首次登录或补 scope 时，按[用户授权文档](https://open.feishu.cn/document/authentication-management/access-token/obtain-oauth-code)使用配置中的重定向地址、随机 `state` 和 PKCE S256，同次流程只打开一次授权页。完成首次绑定后，新增授权及发给本人的完成反馈一并取得最终确认。请求当前任务经核实所需的 user scopes，保存返回的实际 scope。
 4. 回调仅监听 `127.0.0.1:8789/callback`，核验 Host、路径和 state；同流程保存 `code_verifier`，用相同 redirect_uri 向 `/authen/v2/oauth/token` 兑换。最多等待 600 秒后关闭监听；不循环打开页面或终止其他端口占用进程。

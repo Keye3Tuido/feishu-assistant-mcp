@@ -6,10 +6,10 @@
 
 | 环境变量 | 用途与默认值 |
 | --- | --- |
-| `FEISHU_PORTABLE_GATE_HOME` | 宿主独立的安装和状态目录，默认 `~/.feishu-doc-assistant-portable/hooks/generic` |
-| `FEISHU_PORTABLE_CONFIG_PATH` | 私有应用配置，默认 `~/.feishu-doc-assistant-portable/app-config.json` |
-| `FEISHU_PORTABLE_SESSION_PATH` | 私有会话缓存，默认 `~/.feishu-doc-assistant-portable/session.json` |
-| `FEISHU_PORTABLE_GATE_ENTRY` | 宿主登记的绝对 CLI 入口；入口脚本会设置自身路径，不能指向任意命令 |
+| `FEISHU_ASSISTANT_GATE_HOME` | 宿主独立的安装和状态目录，默认 `~/.feishu-assistant/hooks/generic` |
+| `FEISHU_ASSISTANT_CONFIG_PATH` | 私有应用配置，默认 `~/.feishu-assistant/app-config.json` |
+| `FEISHU_ASSISTANT_SESSION_PATH` | 私有会话缓存，默认 `~/.feishu-assistant/session.json` |
+| `FEISHU_ASSISTANT_GATE_ENTRY` | 宿主登记的绝对 CLI 入口；入口脚本会设置自身路径，不能指向任意命令 |
 
 不同宿主使用各自状态目录，避免会话 ID 冲突。可共享同一私有会话文件及其系统锁；不得复制令牌到技能目录或备份包。复制技能目录到宿主支持的位置即可加载规则；Hook 的安装和信任仍按宿主原生机制办理。
 
@@ -29,7 +29,7 @@
 ## 安装与核验
 
 1. 确认宿主的官方回调接口、配置位置、原始用户事件、会话/轮次身份和拒绝语义。按实际接口适配，不照搬另一宿主的事件名或配置文件。
-2. 备份相关配置；唯一注册 `feishu-workflow-confirmation-feedback-gate`，保留其他 Hook、启停设置及信任记录。安装包使用不可变版本和实现摘要，加载时核验所有依赖。
+2. 备份相关配置；唯一注册 `feishu-assistant-confirmation-feedback-gate`，保留其他 Hook、启停设置及信任记录。安装包使用不可变版本和实现摘要，加载时核验所有依赖。
 3. 用户按宿主要求审阅信任后，通过原生工具链调用无远端副作用的 `probe`。应被宿主拒绝；出现 `PROBE_RAN_WITHOUT_HOST_INTERCEPTION` 代表该次调用未被拦截，须检查解释器、入口路径、工具参数和宿主事件后再归因。也应确认普通本地命令和飞书只读操作能正常执行。
 4. 记录宿主、适配器版本/摘要、启用/信任和真实探针结果。更换宿主或实现变化时重新核验；状态未知时暂停远端写入和发信。
 

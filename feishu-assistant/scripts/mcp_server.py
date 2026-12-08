@@ -1,4 +1,4 @@
-"""Feishu Workflow MCP server for local stdio clients."""
+"""Feishu Assistant MCP server for local stdio clients."""
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ import gate_core as gate
 import skill_update
 
 VERSION = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
-mcp = MCPServer(name='feishu-workflow', version=VERSION)
+mcp = MCPServer(name='feishu-assistant', version=VERSION)
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=True)
 PREPARE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
 WRITE = ToolAnnotations(read_only_hint=False, open_world_hint=True)

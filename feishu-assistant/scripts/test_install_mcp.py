@@ -17,14 +17,14 @@ class ClaudeRegistrationTests(unittest.TestCase):
             new_script = root / 'new' / 'mcp_server.py'
             unrelated = {'type': 'stdio', 'command': '/usr/bin/true'}
             config.write_text(json.dumps({'mcpServers': {'unrelated': unrelated}, 'theme': 'dark'}))
-            env = {'FEISHU_PORTABLE_CONFIG_PATH': '/private/bound-app.json'}
+            env = {'FEISHU_ASSISTANT_CONFIG_PATH': '/private/bound-app.json'}
             install_mcp.claude_registration(config, '/usr/bin/python3', old_script, env, {})
             install_mcp.claude_registration(config, '/usr/bin/python3', new_script,
-                                            {'FEISHU_PORTABLE_CONFIG_PATH': '/default/app.json'}, {})
+                                            {'FEISHU_ASSISTANT_CONFIG_PATH': '/default/app.json'}, {})
             state = json.loads(config.read_text())
             self.assertEqual(state['mcpServers']['unrelated'], unrelated)
             self.assertEqual(state['theme'], 'dark')
-            entry = state['mcpServers']['feishu-workflow']
+            entry = state['mcpServers']['feishu-assistant']
             self.assertEqual(entry['args'], [str(new_script)])
             self.assertEqual(entry['env'], env)
 
@@ -45,4 +45,4 @@ class ClaudeRegistrationTests(unittest.TestCase):
             self.assertEqual(path.read_text(), original)
             self.assertTrue(original.startswith('Existing instructions\n'))
             self.assertTrue(original.endswith('\nMore instructions\n'))
-            self.assertEqual(original.count('<!-- feishu-workflow:start -->'), 1)
+            self.assertEqual(original.count('<!-- feishu-assistant:start -->'), 1)
