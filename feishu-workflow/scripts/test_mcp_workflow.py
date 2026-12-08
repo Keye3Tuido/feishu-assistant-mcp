@@ -26,7 +26,7 @@ import urllib.request
 
 def reply(req, timeout):
     if req.full_url == 'https://api.github.com/repos/Keye3Tuido/feishu-workflow-mcp/releases/latest':
-        return Reply({'tag_name': 'v1.5.2'})
+        return Reply({'tag_name': 'v1.5.3'})
     path = req.full_url.split('/open-apis', 1)[1]
     method = req.get_method()
     state_file = Path(os.environ['WORKFLOW_TEST_STATE'])

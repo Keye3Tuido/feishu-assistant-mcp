@@ -46,10 +46,9 @@ def main():
         for entry in env_args:
             command.extend(['--env', entry])
     else:
-        command = [host, 'mcp', 'add', '--scope', 'user', '--transport', 'stdio']
+        command = [host, 'mcp', 'add', '--scope', 'user', '--transport', 'stdio', 'feishu-workflow']
         for entry in env_args:
             command.extend(['-e', entry])
-        command.append('feishu-workflow')
     subprocess.run([*command, '--', str(interpreter), str(SOURCE / 'scripts/mcp_server.py')], check=True)
 
 
