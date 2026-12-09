@@ -9,7 +9,7 @@ CONFIG = pathlib.Path(os.environ.get('FEISHU_ASSISTANT_CONFIG_PATH', pathlib.Pat
 SESSION = pathlib.Path(os.environ.get('FEISHU_ASSISTANT_SESSION_PATH', pathlib.Path.home() / '.feishu-assistant/session.json')).expanduser()
 ENTRYPOINT = pathlib.Path(os.environ.get('FEISHU_ASSISTANT_GATE_ENTRY', pathlib.Path(__file__).with_name('gate.py'))).expanduser().resolve()
 RUNTIME = ROOT / 'state'
-TERMINAL = {'complete', 'partial', 'failed', 'cancelled', 'expired'}
+TERMINAL = {'complete', 'partial', 'failed', 'declined', 'cancelled', 'expired'}
 RECOVERY = 'needs_ai_recovery'
 RESULT_STATUSES = {'成功', '部分成功', '失败', '结果未知'}
 READ_POST = {'/search/v2/doc_wiki/search', '/suite/docs-api/search/object',
@@ -576,6 +576,14 @@ def same_account(expected, actual):
     return all(expected.get(key) and expected[key] == actual.get(key) for key in ('open_id', 'tenant_key'))
 
 
+def approval_granted(value):
+    approval = value.get('approval', {})
+    mode = value['plan'].get('approval', 'session')
+    if mode == 'mcp':
+        return approval.get('source') == 'mcp_form' and approval.get('digest') == value['digest']
+    return mode == 'session' and bool(approval.get('turn_id'))
+
+
 def feedback_authorized(value):
     # Result delivery uses the original approval even after execution expires;
     # scripts need not remain on disk to report a completed operation.
@@ -584,7 +592,7 @@ def feedback_authorized(value):
         validate_template(plan['feedback']['template'])
         identity = plan['identity']
         signature = '<at user_id="' + identity['open_id'] + '">' + identity['name'] + '</at>'
-        return (bool(plan.get('app_id')) and bool(value.get('approval', {}).get('turn_id')) and not value.get('cancel_requested') and
+        return (bool(plan.get('app_id')) and approval_granted(value) and not value.get('cancel_requested') and
                 value.get('digest') == digest(plan) and
                 plan['feedback']['receive_id'] == identity['open_id'] and
                 signature.replace('{', '{{').replace('}', '}}') in plan['feedback']['template'] and
@@ -612,10 +620,21 @@ def prepare(path):
     return prepare_plan(json.loads(pathlib.Path(path).read_text()))
 
 
+def preview_for(value):
+    plan = value['plan']
+    policy = '\n续做策略：仅对已锁定脚本使用逐步回执核查续做；已完成步骤跳过，未知结果暂停。已发出的完成反馈仅更新原消息，不另发一条。' if plan.get('checkpointed') else ''
+    binding = '\n飞书应用 App ID：' + plan['app_id'] + '\n企业标识：' + plan['identity']['tenant_key']
+    return {'batch_id': plan['id'], 'sha256': value['digest'], 'preview': plan['preview'] + binding + policy,
+            'feedback_preview': plan['feedback']['template'],
+            'confirmation': '确认飞书 ' + plan['id'] + ' ' + value['digest'][:12]}
+
+
 def prepare_plan(plan):
     required = {'id', 'session_id', 'expires_at', 'preview', 'argv', 'files', 'result_path', 'identity', 'feedback'}
-    if set(plan) - {'checkpointed'} != required or not plan['session_id'] or not plan['preview'].strip():
-        raise ValueError('Plan requires these fields plus optional checkpointed: ' + ', '.join(sorted(required)))
+    if set(plan) - {'checkpointed', 'approval'} != required or not plan['session_id'] or not plan['preview'].strip():
+        raise ValueError('Plan requires these fields plus optional checkpointed and approval: ' + ', '.join(sorted(required)))
+    if plan.get('approval', 'session') not in ('session', 'mcp'):
+        raise ValueError('Approval must be session or mcp')
     if 'checkpointed' in plan and plan['checkpointed'] is not True:
         raise ValueError('checkpointed must be true when present')
     if not isinstance(plan['argv'], list) or not plan['argv'] or not all(isinstance(x, str) for x in plan['argv']):
@@ -648,10 +667,7 @@ def prepare_plan(plan):
     if target.exists():
         raise ValueError('Batch id already exists; do not overwrite approvals or receipts')
     save(target, value)
-    policy = '\n续做策略：仅对已锁定脚本使用逐步回执核查续做；已完成步骤跳过，未知结果暂停。已发出的完成反馈仅更新原消息，不另发一条。' if plan.get('checkpointed') else ''
-    binding = '\n飞书应用 App ID：' + plan['app_id'] + '\n企业标识：' + identity['tenant_key']
-    return {'batch_id': plan['id'], 'sha256': value['digest'], 'preview': plan['preview'] + binding + policy,
-            'feedback_preview': feedback['template'], 'confirmation': '确认飞书 ' + plan['id'] + ' ' + value['digest'][:12]}
+    return preview_for(value)
 
 
 class CheckpointError(RuntimeError):
@@ -675,7 +691,7 @@ class Checkpoints:
             raise ValueError('Invalid checkpoint key')
         with locked():
             value = json.loads(self.batch_file.read_text()); intact(value)
-            if not value['plan'].get('checkpointed') or value['status'] != 'running' or not value.get('approval', {}).get('turn_id'):
+            if not value['plan'].get('checkpointed') or value['status'] != 'running' or not approval_granted(value):
                 raise ValueError('Checkpoint requires a running, approved checkpointed batch')
             if value.get('cancel_requested'):
                 raise CheckpointError('User cancelled; stop before the next remote mutation')
@@ -797,10 +813,12 @@ def validate_result(result):
 
 def summary(value):
     display = dict(value)
-    if value['status'] not in {'cancelled', 'expired'}:
+    if value['status'] in {'approved', 'awaiting_confirmation'} and time.time() >= value['plan']['expires_at']:
+        display['status'] = 'expired'
+    elif value['status'] not in {'declined', 'cancelled', 'expired'}:
         finalize_result(display)
     result = {'batch_id': value['plan']['id'], 'status': display['status'],
-            'lifecycle': 'settled' if value['feedback_status'] == 'success' else value['status'],
+            'lifecycle': 'settled' if value['feedback_status'] == 'success' else display['status'],
             'result_status': value.get('result', {}).get('result_status'),
             'feedback_status': value['feedback_status'], 'attempt': value.get('attempt', 1)}
     if value['status'] == RECOVERY:
@@ -874,6 +892,29 @@ def reconcile_feedback(path, value):
             value['feedback_status'] = 'success';finalize_result(value);save(path, value)
 
 
+def recover_interrupted_execution(path, value):
+    if value['status'] != 'running':
+        return
+    pid = value.get('execution_pid', 0)
+    if pid > 0:
+        try:
+            os.kill(pid, 0)
+            return
+        except PermissionError:
+            return
+        except ProcessLookupError:
+            pass
+    # An interrupted writer must be audited. Recovery never launches it again.
+    value['status'] = RECOVERY
+    value['result'] = {'result_status': '结果未知', 'item_results': '执行进程中断，已交由 AI 回查。', 'actual_links': '', 'failure_reason': '执行进程未正常完成'}
+    value['recovery'] = {'reason': 'process_interrupted', 'attempt': value.get('attempt', 1)}
+    if value.get('cancel_requested'):
+        value.update(status='cancelled', feedback_status='cancelled')
+    else:
+        value['feedback_status'] = 'not_due'
+    save(path, value)
+
+
 def settle(path, value):
     if value['status'] == RECOVERY:
         return
@@ -892,21 +933,7 @@ def settle(path, value):
             if response.get('code') == 0 and message_id:
                 value.update(feedback_message_id=message_id, feedback_status='success');finalize_result(value);save(path, value)
     if value['status'] == 'running':
-        try:
-            os.kill(value.get('execution_pid', 0), 0)
-            if value.get('execution_pid', 0) > 0:
-                return
-        except ProcessLookupError:
-            pass
-        # An interrupted writer must be audited; recovery never launches it again.
-        value['status'] = RECOVERY
-        value['result'] = {'result_status': '结果未知', 'item_results': '执行进程中断，已交由 AI 回查。', 'actual_links': '', 'failure_reason': '执行进程未正常完成'}
-        value['recovery'] = {'reason': 'process_interrupted', 'attempt': value.get('attempt', 1)}
-        if value.get('cancel_requested'):
-            value.update(status='cancelled', feedback_status='cancelled');save(path, value)
-            return
-        value['feedback_status'] = 'not_due'
-        save(path, value)
+        recover_interrupted_execution(path, value)
         return
     if value['feedback_status'] == 'pending':
         try:
@@ -926,7 +953,7 @@ def settle(path, value):
 
 
 def execution_allowed(value, resume=False):
-    if not value.get('approval', {}).get('turn_id') or value.get('cancel_requested'):
+    if not approval_granted(value) or value.get('cancel_requested'):
         return False
     if not resume:
         return value['status'] == 'approved'
@@ -1004,28 +1031,33 @@ def resolve_recovery(batch_id, result_file):
         return summary(value)
 
 
-def run(batch_id, resume=False):
+def run(batch_id, resume=False, *, form_approval=None):
     path = batch_path(batch_id)
-    value = json.loads(path.read_text())
-    intact(value)
-    if not execution_allowed(value, resume):
-        raise ValueError('Batch is not approved for this execution or safe checkpoint resume')
-    result_path = pathlib.Path(value['plan']['result_path'])
-    if result_path.exists() and not resume:
-        raise ValueError('Result file already exists; audit before executing')
+    initial = json.loads(path.read_text())
     with locked():
-        current = json.loads(path.read_text())
-        if not execution_allowed(current, resume) or current.get('attempt', 0) != value.get('attempt', 0):
+        value = json.loads(path.read_text())
+        intact(value)
+        if value.get('attempt', 0) != initial.get('attempt', 0):
             raise ValueError('Batch was already consumed or revoked')
-        intact(current)
-        verified_batch_credentials(current['plan'])
-        value = current  # Keep receipts/feedback updated by another hook while waiting for the lock.
+        approval_mode = value['plan'].get('approval')
+        if approval_mode == 'mcp' and not resume:
+            if (form_approval != value['digest'] or value['status'] != 'awaiting_confirmation'
+                    or value.get('cancel_requested')):
+                raise ValueError('This batch requires a current MCP form approval')
+            value['approval'] = {'source': 'mcp_form', 'digest': value['digest'], 'at': time.time()}
+            value['status'] = 'approved'
+        if not execution_allowed(value, resume):
+            raise ValueError('Batch is not approved for this execution or safe checkpoint resume')
+        result_path = pathlib.Path(value['plan']['result_path'])
+        if result_path.exists() and not resume:
+            raise ValueError('Result file already exists; audit before executing')
+        verified_batch_credentials(value['plan'])
         if resume:
-            save(path.with_suffix('.attempt-' + str(current.get('attempt', 1)) + '.json'), current)
+            save(path.with_suffix('.attempt-' + str(value.get('attempt', 1)) + '.json'), value)
             if result_path.exists():
-                save(path.with_suffix('.result-attempt-' + str(current.get('attempt', 1)) + '.json'), json.loads(result_path.read_text()))
+                save(path.with_suffix('.result-attempt-' + str(value.get('attempt', 1)) + '.json'), json.loads(result_path.read_text()))
                 result_path.unlink()
-        value['attempt'] = current.get('attempt', 0) + 1
+        value['attempt'] = value.get('attempt', 0) + 1
         value['status'] = 'running'
         value['execution_pid'] = os.getpid()
         value['feedback_status'] = 'not_due'
@@ -1082,6 +1114,8 @@ def hook(event):
         match = confirmation_from_prompt(prompt)
         if match:
             path = batch_path(match[1]); value = json.loads(path.read_text()); intact(value)
+            if value['plan'].get('approval', 'session') != 'session':
+                return decision(name, '请通过当前会话的 MCP 表单审核本批飞书操作。')
             if value['plan']['session_id'] != sid or value['digest'][:12] != match[2] or value['status'] not in {'awaiting_confirmation', 'approved'}:
                 raise ValueError('Wrong session, batch, digest or state')
             local_credentials(value['plan'])
@@ -1106,11 +1140,12 @@ def hook(event):
         workflow_tool = re.fullmatch(r'mcp__feishu[-_]assistant__([a-z_]+)', tool)
         if workflow_tool and workflow_tool[1] in {
             'binding_status', 'check_updates', 'search_documents', 'search_messages', 'get_document',
-            'list_document_blocks', 'delivery_status', 'prepare_delivery', 'apply_delivery',
+            'list_document_blocks', 'delivery_status', 'batch_status', 'prepare_delivery', 'probe_approval',
+            'review_delivery', 'review_batch',
             'reconcile_delivery', 'finalize_delivery', 'retry_delivery_feedback',
         }:
             if workflow_tool[1] in {
-                'prepare_delivery', 'apply_delivery', 'reconcile_delivery',
+                'prepare_delivery', 'batch_status', 'review_delivery', 'review_batch', 'reconcile_delivery',
                 'finalize_delivery', 'retry_delivery_feedback',
             } and (not isinstance(args, dict) or args.get('session_id') != sid):
                 return decision(name, '飞书助手只能使用当前宿主会话。')
@@ -1149,7 +1184,9 @@ def hook(event):
                 return decision(name, '无副作用拦截探针已拒绝（通用核心协议 v1）。')
             if len(words) == 4 and action in {'run', 'resume'}:
                 value = json.loads(batch_path(words[3]).read_text()); intact(value)
-                if value['plan']['session_id'] == sid and execution_allowed(value, resume=action == 'resume'):
+                if ((action == 'resume' or value['plan'].get('approval', 'session') == 'session')
+                        and value['plan']['session_id'] == sid
+                        and execution_allowed(value, resume=action == 'resume')):
                     local_credentials(value['plan'])
                     return {}
                 return decision(name, '该批次尚未获得本次会话的用户确认。')

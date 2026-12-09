@@ -146,7 +146,7 @@ class BindingTests(unittest.TestCase):
             return {'code': 0, 'data': {'message_id': 'test-message'}}
         return {'code': 0, 'data': {'title': 'Example'}}
 
-    def prepare(self, *, checkpointed=False):
+    def prepare(self, *, checkpointed=False, form=False):
         script = self.root / 'writer.py'
         result = {'result_status': '成功', 'item_results': 'test', 'actual_links': '', 'failure_reason': ''}
         script.write_text("import os\nfrom pathlib import Path\n"
@@ -162,9 +162,13 @@ class BindingTests(unittest.TestCase):
         }
         if checkpointed:
             plan['checkpointed'] = True
+        if form:
+            plan['approval'] = 'mcp'
         path = self.root / 'plan.json'
         gate.save(path, plan)
         prepared = gate.prepare(path)
+        if form:
+            return prepared
         result = gate.process_event({
             'event': 'user_message', 'session_id': 'test-session', 'turn_id': 'offline-test',
             'prompt': prepared['confirmation'],
@@ -210,6 +214,21 @@ class BindingTests(unittest.TestCase):
             gate.run('test-batch', resume=True)
         self.assertFalse((self.root / 'result.json').exists())
 
+    def test_form_checkpoint_resume_requires_original_approval(self):
+        self.prepare(checkpointed=True, form=True)
+        path = gate.batch_path('test-batch')
+        batch = json.loads(path.read_text())
+        batch.update(status='partial')
+        gate.save(path, batch)
+        gate.save(path.with_suffix('.steps.json'), {'batch_digest': batch['digest'], 'steps': {'completed': {}}})
+        with self.assertRaisesRegex(ValueError, 'approved'):
+            gate.run('test-batch', resume=True)
+        self.assertFalse((self.root / 'result.json').exists())
+
+        batch['approval'] = {'source': 'mcp_form', 'digest': batch['digest']}
+        gate.save(path, batch)
+        self.assertEqual(gate.run('test-batch', resume=True)['feedback_status'], 'success')
+
 
 class BackupTests(unittest.TestCase):
     def test_private_zip_contains_only_binding_and_public_extraction_rejects_it(self):
@@ -227,6 +246,11 @@ class BackupTests(unittest.TestCase):
             with zipfile.ZipFile(output) as package:
                 self.assertEqual(json.loads(package.read(name)), config)
                 self.assertEqual((package.getinfo(name).external_attr >> 16) & 0o777, 0o600)
+                guide = package.read('feishu-assistant/' + update.FIRST_RUN).decode()
+                self.assertIn('python3 scripts/authorize.py', guide)
+                self.assertIn('浏览器', guide)
+                self.assertNotIn(config['app_secret'], guide)
+                self.assertFalse(any('/test_' in item for item in package.namelist()))
             with self.assertRaisesRegex(ValueError, 'private binding'):
                 update.extract_package(output.read_bytes(), root / 'installed', '')
             with self.assertRaisesRegex(ValueError, 'does not match'):
@@ -239,7 +263,9 @@ class BackupTests(unittest.TestCase):
                 output.read_bytes(), root / 'installed', config['app_secret'], expected_binding=config,
             )
             self.assertNotIn('assets/private-binding.json', files)
-            self.assertFalse((stage / 'assets/private-binding.json').exists())
+            self.assertNotIn(update.FIRST_RUN, files)
+            self.assertFalse((stage / update.PRIVATE_BINDING).exists())
+            self.assertFalse((stage / update.FIRST_RUN).exists())
             with self.assertRaises(FileExistsError):
                 update.build_private_package(source, config_path, output)
 
@@ -247,7 +273,7 @@ class BackupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'source'
-            for name in update.REQUIRED_FILES | {'scripts/app_binding.py'}:
+            for name in update.REQUIRED_FILES:
                 path = source / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('2.0.1' if name == 'VERSION' else 'fixture')
@@ -371,10 +397,10 @@ with patch.object(gate_core, 'http', side_effect=[tokens, identity]), \
             self.assertEqual((Path(receipt['backup']) / 'SKILL.md').read_text(), 'old skill')
 
     def test_public_download_is_verified_and_reused(self):
-        from unittest.mock import patch
-        files = {name: b'fixture' for name in update.REQUIRED_FILES}
-        files['references/AGENTS-template.md'] = b'fixture'
-        files['VERSION'] = b'99.0.0'
+        source = Path(__file__).resolve().parents[1]
+        files = {name: (source / name).read_bytes() for name in update.REQUIRED_FILES}
+        current = files['VERSION'].decode().strip()
+        self.assertGreater(update.version(current), update.version('2.0.1'))
         manifest = {'skill': 'feishu-assistant', 'layout_version': 1, 'files': {
             name: hashlib.sha256(body).hexdigest() for name, body in files.items()
         }}
@@ -388,20 +414,65 @@ with patch.object(gate_core, 'http', side_effect=[tokens, identity]), \
         expected = 'sha256:' + hashlib.sha256(payload).hexdigest()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'VERSION').write_text('1.4.2')
+            installed = root / 'skills' / 'feishu-assistant'
+            installed.mkdir(parents=True)
+            (installed / 'VERSION').write_text('2.0.1')
             cache = root / 'cache'
-            with patch.object(update, 'public_tag', return_value=('v99.0.0', expected)), \
+            with patch.object(update, 'public_tag', return_value=('v' + current, expected)), \
                     patch.object(update, 'public_response', return_value=io.BytesIO(payload)) as download:
-                result = update.check_public(root, cache)
+                result = update.check_public(installed, cache)
                 self.assertEqual(result['status'], 'downloaded')
                 self.assertFalse(result['cached'])
-                self.assertTrue(update.check_public(root, cache)['cached'])
+                self.assertTrue(update.check_public(installed, cache)['cached'])
                 self.assertEqual(download.call_count, 1)
-            self.assertEqual((root / 'VERSION').read_text(), '1.4.2')
+            self.assertEqual((installed / 'VERSION').read_text(), '2.0.1')
+            stage, remote, extracted = update.extract_package(Path(result['archive']).read_bytes(), installed, '')
+            self.assertEqual(remote, current)
+            self.assertEqual(set(extracted), files.keys())
+            self.assertFalse((stage / update.FIRST_RUN).exists())
+            self.assertFalse((stage / update.PRIVATE_BINDING).exists())
             with patch.object(update, 'public_tag', return_value=('v99.0.1', expected)), \
                     patch.object(update, 'public_response', return_value=io.BytesIO(payload[:20])):
-                self.assertEqual(update.check_public(root, cache)['status'], 'failed')
+                self.assertEqual(update.check_public(installed, cache)['status'], 'failed')
                 self.assertEqual(list(cache.glob('v99.0.1*')), [])
+
+    def test_private_update_from_2_0_1_preserves_local_credentials(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root = Path(directory)
+            installed = root / 'skills' / 'feishu-assistant'
+            installed.mkdir(parents=True)
+            (installed / 'VERSION').write_text('2.0.1')
+            config = {'app_id': 'cli_fixture', 'app_secret': uuid.uuid4().hex,
+                      'tenant_key': 'fixture-tenant', 'redirect_uri': authorize.REDIRECT}
+            config_file = root / 'app-config.json'
+            session_file = root / 'session.json'
+            gate.save(config_file, dict(config, skill_update={
+                'enabled': True, 'backup_url': 'fixture', 'backup_mode': 'attached_skill_zip',
+            }))
+            session = {'tokens': {'access_token': 'fixture'}}
+            gate.save(session_file, session)
+            before = (config_file.read_bytes(), session_file.read_bytes())
+            output = root / update.PUBLIC_ASSET
+            update.build_private_package(Path(__file__).resolve().parents[1], config_file, output)
+            stack.enter_context(patch.dict(os.environ, {
+                'FEISHU_ASSISTANT_CONFIG_PATH': str(config_file),
+                'FEISHU_ASSISTANT_GATE_HOME': str(root / 'local'),
+            }))
+            stack.enter_context(patch.object(gate, 'credentials', return_value=(config, session)))
+            stack.enter_context(patch.object(update, 'document_id_from_url', return_value='doc1'))
+            stack.enter_context(patch.object(update, 'pages', return_value=[
+                {'block_type': 23, 'file': {'name': update.PUBLIC_ASSET, 'token': 'fixture'}},
+            ]))
+            stack.enter_context(patch.object(update, 'download', return_value=output.read_bytes()))
+
+            result = update.run_once('test-install', installed)
+            self.assertEqual(result['status'], 'updated', result)
+            self.assertEqual((installed / 'VERSION').read_text().strip(), result['new_version'])
+            self.assertEqual((Path(result['backup']) / 'VERSION').read_text(), '2.0.1')
+            self.assertFalse((installed / update.PRIVATE_BINDING).exists())
+            self.assertFalse((installed / update.FIRST_RUN).exists())
+            self.assertEqual(before, (config_file.read_bytes(), session_file.read_bytes()))
+            self.assertEqual(update.run_once('test-installed', installed)['status'], 'latest')
 
     def test_incomplete_self_consistent_backup_is_rejected(self):
         files = {'SKILL.md': b'# Test', 'VERSION': b'99.0.0'}

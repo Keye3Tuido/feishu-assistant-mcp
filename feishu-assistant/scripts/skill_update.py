@@ -26,9 +26,24 @@ PUBLIC_API = 'https://api.github.com/repos/Keye3Tuido/feishu-assistant-mcp/relea
 PACKAGE_SKILL = 'feishu-assistant'
 PUBLIC_ASSET = PACKAGE_SKILL + '.zip'
 MAX_PACKAGE_BYTES = 4 * 1024 * 1024
+FIRST_RUN = 'references/first-run.md'
+FIRST_RUN_GUIDE = '''# 首次授权
+
+1. 解压后，把整个 `feishu-assistant` 目录放入宿主的技能目录。Codex 的默认位置为 `~/.codex/skills/`，Claude Code 为 `~/.claude/skills/`。
+2. 在助手中说「帮我启用飞书助手并打开浏览器授权」。在浏览器里用本企业的飞书账号登录并同意授权。应用绑定已随包配置。
+3. 授权完成后，助手安装 MCP、按需安装写入 Hook，重启宿主后核验当前绑定。
+
+给助手的安装步骤
+
+- 如果技能目录没有 `assets/private-binding.json`，先核验当前本机绑定，按[应用与授权](auth.md)处理尚未绑定的安装。
+- 将技能目录下的 `assets/private-binding.json` 权限设为 `600`，避免读取或回显文件内容。
+- 运行 `python3 scripts/authorize.py`，等待浏览器回调。
+- 如果本机已经绑定另一套应用或用户，为本次授权选择独立的应用配置和会话路径，并在安装 MCP、Hook 时沿用这两个路径。
+- 按[工作流指南](workflow.md)安装 MCP。需要写入或发信时按[宿主接入](host-integration.md)安装 Hook。宿主重启后运行 `binding_status(verify=true)`。
+'''
 REQUIRED_FILES = {
     'SKILL.md', 'VERSION', 'assets/app-config.example.json',
-    'scripts/gate.py', 'scripts/gate_core.py', 'scripts/skill_update.py', 'scripts/delivery.py', 'scripts/mcp_server.py', 'scripts/install_mcp.py', 'scripts/authorize.py',
+    'scripts/gate.py', 'scripts/gate_core.py', 'scripts/skill_update.py', 'scripts/delivery.py', 'scripts/mcp_server.py', 'scripts/install_mcp.py', 'scripts/authorize.py', 'scripts/app_binding.py',
     'references/api.md', 'references/auth.md', 'references/executor.md',
     'references/AGENTS-template.md', 'references/host-integration.md', 'references/operations.md',
     'references/recovery.md', 'references/search.md', 'references/update.md', 'references/workflow.md',
@@ -152,8 +167,8 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
             if PRIVATE_BINDING in files:
                 if expected_binding is None:
                     raise ValueError('public ZIP contains a private binding')
-                if 'scripts/app_binding.py' not in files:
-                    raise ValueError('private ZIP is missing the binding validator')
+            elif FIRST_RUN in files:
+                raise ValueError('backup ZIP includes recipient instructions without a private binding')
             installed = []
             for name, expected in files.items():
                 if (not safe_member(name) or not (maintained_file(name) or name == PRIVATE_BINDING)
@@ -168,6 +183,8 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
                     continue
                 if app_secret and app_secret.encode() in body:
                     raise ValueError('backup contains app_secret')
+                if name == FIRST_RUN:
+                    continue
                 target = stage / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(body)
@@ -184,13 +201,13 @@ def extract_package(payload: bytes, root: pathlib.Path, app_secret: str, *,
 def build_private_package(source: pathlib.Path, config_file: pathlib.Path, output: pathlib.Path) -> dict:
     """Create and verify a recipient ZIP using only the application's local binding."""
     source = source.resolve()
-    if source in output.resolve().parents or (source / PRIVATE_BINDING).exists():
+    if source in output.resolve().parents or any((source / name).exists() for name in (PRIVATE_BINDING, FIRST_RUN)):
         raise ValueError('build from a skill without embedded credentials and save outside its directory')
     binding = private_binding(json.loads(read_private_json(config_file)))
-    files = {}
+    files = {FIRST_RUN: FIRST_RUN_GUIDE.encode()}
     for path in sorted(source.rglob('*')):
         name = path.relative_to(source).as_posix()
-        if not maintained_file(name):
+        if not maintained_file(name) or path.name.startswith('test_'):
             continue
         if path.is_symlink() or not path.is_file():
             raise ValueError('skill package source must contain regular files: ' + name)

@@ -13,7 +13,9 @@ python3 scripts/install_mcp.py --host claude-code
 
 自定义安装可传 `--config`、`--session` 和 `--gate-home`。MCP 与宿主 Hook 使用同一套私有配置、用户会话和批次目录。Codex 默认使用 `~/.feishu-assistant/hooks/codex`，Claude Code 默认使用 `~/.feishu-assistant/hooks/claude-code`。
 
-先调用 `binding_status` 检查本地配置，再用 `verify=true` 回读已绑定用户并检查应用令牌。飞书写入和机器人回执需要按[宿主接入](host-integration.md)安装并核验对应 Hook。
+升级后重新运行对应的安装命令以同步 MCP 依赖，再重新打开客户端加载服务。安装器保留原有绑定和宿主工具设置。传入 `--config`、`--session` 或 `--gate-home` 时，仅覆盖对应路径。
+
+先调用 `binding_status` 检查本地配置，再用 `verify=true` 回读已绑定用户并检查应用令牌。MCP 审批要求客户端支持标准表单。通用飞书写入和发信按[宿主接入](host-integration.md)安装并核验 Hook。
 
 `search_documents` 和 `search_messages` 可并行调用，按各自返回的 `has_more` 和 `page_token` 续页。`get_document` 读 Docx 正文，`list_document_blocks` 列出 Docx 块 ID。
 
@@ -32,15 +34,21 @@ python3 scripts/delivery.py bind /absolute/project \
 
 ## 同步一次交付
 
-1. 用 `prepare_delivery(project, session_id, content, evidence)` 生成预览。提供宿主当前真实会话 ID、拟同步正文和已核实的 HTTPS 依据链接，例如 PR、测试报告或发布记录。Codex 可读取当前的 `CODEX_THREAD_ID`，Claude Code 通过加载技能时展开的会话变量提供 ID。
-2. 展示文档链接、段落、全部替换前后内容、依据、机器人回执和发起人。把 `confirmation` **原样放在单独的纯文本代码块**，让用户复制整行到当前对话。内容已一致时工具返回 `already_current`，无需确认。
-3. 用户发送确认后，用同一 `session_id` 和 `batch_id` 调用 `apply_delivery`。文档修订已变化时请生成新的预览与确认。段落更新并回读后，机器人使用同一批次批准的模板向发起人发回执。
+1. 用 `prepare_delivery(project, session_id, content, evidence)` 生成预览。提供当前真实会话 ID、拟同步正文和已核实的 HTTPS 依据链接。Codex 可读取 `CODEX_THREAD_ID`，Claude Code 可使用加载技能时展开的会话变量。
+2. 展示文档链接、段落、全部替换前后内容、依据、机器人回执和发起人。把 `confirmation` 原样放入独立纯文本代码块，方便复制。内容已一致时工具返回 `already_current`，无需确认。
+3. 用同一 `session_id` 和 `batch_id` 调用一次 `review_delivery`，提交完整预览及批次参考。Codex 在「请求批准」时让用户点击接受或拒绝，在「完全访问」时自动接受。两种模式都使用无输入表单，批次参考仅供核对。服务收到有效的接受回包后才执行。拒绝和取消结束当前批次，宿主不支持表单时报告结果。文档修订变化后重新预览。段落更新并回读后，机器人按同一批次批准的模板发送回执。
 4. 收到 `needs_ai_recovery` 时，先用 `reconcile_delivery` 回读实际段落。逐字一致时调用 `finalize_delivery` 完成原回执，其他结果保持现场并报告实际观察。已记录业务结果但回执尚未发出，或回执接口明确拒绝且未创建消息时，可调用 `retry_delivery_feedback`，沿用原确认与 UUID。
 
-`delivery_status(project)` 可回读当前绑定的交付段落。
+`delivery_status(project)` 可回读当前绑定的交付段落。用 `batch_status(session_id, batch_id)` 查询已有批次及回执。表单异常时可调用 `probe_approval` 检查客户端回包。探测只展示测试表单，不访问飞书。升级时为旧待确认批次重新预览。
+
+## MCP 审批通用批次
+
+创建、编辑、删除文档及发送消息时，助手按[执行器契约](executor.md)准备本地批次，在计划中设 `approval: "mcp"`。展示完整操作、完成回执和可复制的 `confirmation`，注明批次参考仅供核对。再按同一会话和批次 ID 调用一次 `review_batch`，由客户端按上述权限处理无输入表单。表单异常时报告结果并暂停本批次。
 
 ## 发布验收
 
 用候选包逐项验证并记录全新安装、升级与回滚、旧绑定迁移、会话启动与主动更新。回归使用隔离宿主配置和模拟飞书。用本机实际绑定验证聊天历史、文档读写、发信，以及宿主的批次确认、执行拦截、回读和异常恢复。失败或待核验时暂停发布。
 
-验证公开包可绑定自有应用并拒绝私有绑定文件。用测试凭证验证私有 ZIP 解压后仅需本人 OAuth，企业错配或授权取消时保留本机状态，并核对 ZIP 的文件清单和凭证范围。
+MCP 表单在实际使用的客户端中验证完整预览、用户配置的审批方式、隔离文档写入及回执。用隔离测试覆盖拒绝、取消、协议错误、不支持表单和重复调用。
+
+验证发行包可绑定自有应用并完成本人 OAuth，核对企业、安装文件清单和凭证范围。

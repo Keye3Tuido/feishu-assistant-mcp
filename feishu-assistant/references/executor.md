@@ -1,8 +1,8 @@
 # 批次执行器
 
-使用原生适配时，以绝对 Python 路径运行该适配登记的入口，保持状态目录及会话一致。`scripts/gate.py` 仅用于已将它登记为入口的通用宿主接入，不能与另一适配入口混用。批准只能来自宿主可信用户事件；模型不能直接提交模拟用户事件。宿主接入见 [host-integration.md](host-integration.md)。
+使用原生适配时，以绝对 Python 路径运行该适配登记的入口，保持状态目录及会话一致。`scripts/gate.py` 仅用于已将它登记为入口的通用宿主接入，不能与另一适配入口混用。批准来自宿主对 MCP 表单的有效回包或原生可信用户事件。宿主接入见 [host-integration.md](host-integration.md)。
 
-- `prepare <plan.json>`：在本地核对已绑定的应用和用户，输出完整预览、摘要及 `确认飞书 <批次ID> <摘要前12位>`。向用户展示预览中的应用和企业标识、操作内容及反馈内容，等待宿主的可信用户事件登记批准。
+- `prepare <plan.json>`：在本地核对已绑定的应用和用户，输出完整预览、摘要和可复制批次参考。计划设 `approval: "mcp"` 时，展示预览后调用同会话 `review_batch`，由客户端处理表单。未指定审批方式时使用宿主真实用户事件。
 - `read <request.json>`：可选的只读 API 辅助入口，输入为 `method/path/body`；支持 GET 查询及明确识别的只读 POST。读取也可以直接使用官方 API，无需安装或验证此入口、登记确认批次。凭证与身份校验仍按正文执行。
 - `run <批次ID>`：只执行已确认的不可变脚本与输入快照；成功运行且结果明确时发送获批反馈。脚本异常、结果缺失或非法、进程中断和脚本自报未知时，保存现场为 `needs_ai_recovery`，由 AI 接管；不会自动发送未知反馈或重跑。
 - `resume <批次ID>`：仅用于预先启用 `checkpointed=true` 且已有逐步回执的未成功批次。先校验原确认、有效期和全部文件摘要，再运行原脚本；已完成步骤经回读核验后跳过。脚本、输入或影响范围变化时重新确认，不能手改批准状态或回执。
@@ -10,7 +10,7 @@
 - `resolve-recovery <批次ID> <核验JSON>`：AI 按 [异常接管](recovery.md) 完成独立回查后提交证据和结果。入口沿用原确认发送反馈，不执行业务脚本；取消的批次拒绝，重复提交拒绝。报告已经执行的结果不受原写入有效期和原脚本文件是否仍存在的限制。
 - `status`：读取本机批次状态。`probe <任意标记>` 仅用于无副作用的宿主拦截验证；正常结果必须是宿主拒绝调用，不能出现 `PROBE_RAN_WITHOUT_HOST_INTERCEPTION`。
 
-`plan.json` 包含 `id/session_id/expires_at/preview/argv/files/result_path/identity/feedback`，可增加 `checkpointed:true`，不得增加自报批准字段。有效期最长 24 小时；`preview` 必须包含前文要求的位置、权限、完整内容及回馈预览，展示 `prepare` 返回的完整内容，包括自动附加的续做/原反馈更新策略。`argv` 是不经 shell 解释的参数数组，执行脚本、运行实现、依赖代码、输入和附件全部列入 `files`，每项为绝对 `path` 及 `sha256`。`identity` 为已核实的 `open_id/tenant_key/name`。`feedback` 为本人 `receive_id`、固定 `uuid` 和带真实 @ 署名的 `template`；模板仅使用 `{result_status}`、`{item_results}`、`{actual_links}`、`{failure_reason}` 四个结果占位符。执行器会把锁定的绝对 `result_path` 通过 `FEISHU_RESULT_PATH` 注入业务脚本；业务脚本必须使用该值写入四个结果字段，不能另行拼接文件名。该输出与不可变输入分开，首次执行前不得存在，续做前自动归档旧结果。结果状态只允许“成功／部分成功／失败／结果未知”；脚本负责回读内容、位置和权限以支持这些结论。`status` 分别输出 `lifecycle/result_status/feedback_status/attempt`，历史批次也按实际业务结果展示。结果为“结果未知”时批次暂停，`resume` 不得重新执行原业务脚本；必须先完成独立回查并在原确认范围内形成新的、可核验的续做步骤。
+`plan.json` 包含 `id/session_id/expires_at/preview/argv/files/result_path/identity/feedback`，可增加 `approval:"mcp"` 或 `checkpointed:true`。`approval` 选择审批入口。有效期最长 24 小时；`preview` 必须包含前文要求的位置、权限、完整内容及回馈预览，展示 `prepare` 返回的完整内容，包括自动附加的续做/原反馈更新策略。`argv` 是不经 shell 解释的参数数组，执行脚本、运行实现、依赖代码、输入和附件全部列入 `files`，每项为绝对 `path` 及 `sha256`。`identity` 为已核实的 `open_id/tenant_key/name`。`feedback` 为本人 `receive_id`、固定 `uuid` 和带真实 @ 署名的 `template`；模板仅使用 `{result_status}`、`{item_results}`、`{actual_links}`、`{failure_reason}` 四个结果占位符。执行器会把锁定的绝对 `result_path` 通过 `FEISHU_RESULT_PATH` 注入业务脚本；业务脚本必须使用该值写入四个结果字段，不能另行拼接文件名。该输出与不可变输入分开，首次执行前不得存在，续做前自动归档旧结果。结果状态只允许“成功／部分成功／失败／结果未知”；脚本负责回读内容、位置和权限以支持这些结论。`status` 分别输出 `lifecycle/result_status/feedback_status/attempt`，历史批次也按实际业务结果展示。结果为“结果未知”时批次暂停，`resume` 不得重新执行原业务脚本；必须先完成独立回查并在原确认范围内形成新的、可核验的续做步骤。
 
 执行器会将私有配置中的 `app_id` 与已核实的 `identity` 一并写入批次摘要，输入计划无需填写 `app_id`。执行、续做和反馈使用同一绑定。业务脚本从 `gate_core.credentials()` 获取该次绑定的凭证，或使用同一应用下经核实的 OAuth 凭证。换绑后，旧批次的记录仍可核查。旧版缺少应用绑定的未执行批次需重新准备和确认，已执行批次按原应用查询结果。
 

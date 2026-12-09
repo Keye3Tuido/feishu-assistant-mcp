@@ -1,5 +1,6 @@
 """Run the real stdio protocol, native Hook and worker against a local Feishu fixture."""
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,10 +10,12 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
+import uuid
 
 try:
-    from mcp import ClientSession
+    from mcp import ClientSession, types
     from mcp.client.stdio import StdioServerParameters, stdio_client
 except ImportError:
     ClientSession = None
@@ -22,10 +25,19 @@ FAKE = """
 import json
 import os
 from pathlib import Path
+import time
 import urllib.request
 
 def reply(req, timeout):
     if req.full_url == 'https://api.github.com/repos/Keye3Tuido/feishu-assistant-mcp/releases/latest':
+        control = Path(os.environ['WORKFLOW_TEST_STATE']).parent
+        if (control / 'hold-update').exists():
+            (control / 'update-started').touch()
+            deadline = time.monotonic() + 3
+            while not (control / 'release-update').exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('approval did not respond while the update was held')
+                time.sleep(0.01)
         return Reply({'tag_name': 'v2.0.0'})
     path = req.full_url.split('/open-apis', 1)[1]
     method = req.get_method()
@@ -197,23 +209,52 @@ class MCPWorkflowTests(unittest.TestCase):
         }), env=env, capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(claude_prompt.stdout), {})
 
-        async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
-            hello = await client.initialize()
-            self.assertEqual(hello.server_info.name, 'feishu-assistant')
-            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            self.assertEqual(len(tools), 12)
-            self.assertTrue(tools['delivery_status'].annotations.read_only_hint)
-            self.assertFalse(tools['apply_delivery'].annotations.read_only_hint)
-            self.assertEqual(native('UserPromptSubmit', prompt='hello'), {})
+        forms = []
+        reply = types.ElicitResult(action='accept')
+        form_ready = asyncio.Event()
+        release_form = asyncio.Event()
+        pause = False
 
-            async def call(name, args=None, error=None):
-                reply = await asyncio.wait_for(client.call_tool(name, args or {}), timeout=10)
+        async def answer(_context, form):
+            forms.append(form)
+            if pause:
+                form_ready.set()
+                await release_form.wait()
+            return reply
+
+        async with stdio_client(params) as (read, write), ClientSession(
+            read, write, elicitation_callback=answer,
+        ) as client, stdio_client(params) as (other_read, other_write), ClientSession(
+            other_read, other_write, elicitation_callback=answer,
+        ) as other:
+            hello = await client.initialize()
+            await other.initialize()
+            self.assertEqual(hello.serverInfo.name, 'feishu-assistant')
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            self.assertNotIn('apply_delivery', tools)
+            self.assertTrue(tools['probe_approval'].annotations.readOnlyHint)
+            self.assertNotIn('approval', tools['prepare_delivery'].inputSchema['properties'])
+            self.assertTrue(tools['delivery_status'].annotations.readOnlyHint)
+            self.assertTrue(tools['batch_status'].annotations.readOnlyHint)
+            self.assertFalse(tools['review_delivery'].annotations.readOnlyHint)
+
+            async def call(name, args=None, error=None, connection=client):
+                response = await asyncio.wait_for(connection.call_tool(name, args or {}), timeout=10)
                 if error:
-                    self.assertTrue(reply.is_error, reply)
-                    self.assertIn(error, reply.content[0].text)
+                    self.assertTrue(response.isError, response)
+                    self.assertIn(error, response.content[0].text)
                     return
-                self.assertFalse(reply.is_error, reply)
-                return reply.structured_content or json.loads(reply.content[0].text)
+                self.assertFalse(response.isError, response)
+                return response.structuredContent or json.loads(response.content[0].text)
+
+            async def prepare(content):
+                return await call('prepare_delivery', {
+                    'project': str(root), 'session_id': 'host-session', 'content': content,
+                    'evidence': ['https://example.org/releases/1'],
+                })
+
+            def args_for(preview):
+                return {'session_id': 'host-session', 'batch_id': preview['batch_id']}
 
             self.assertTrue((await call('binding_status', {'verify': True}))['app_token_available'])
             self.assertEqual((await call('check_updates'))['status'], 'latest')
@@ -223,87 +264,228 @@ class MCPWorkflowTests(unittest.TestCase):
                 self.assertTrue(first['has_more'])
                 self.assertFalse((await call(name, {'query': 'delivery', 'page_token': first['page_token']}))['has_more'])
 
-            async def prepare(content):
-                next_args = {'project': str(root), 'session_id': 'host-session', 'content': content,
-                             'evidence': ['https://example.org/releases/1']}
-                return await call('prepare_delivery', next_args)
+            before = read_state()['requests']
+            self.assertEqual((await call('probe_approval'))['approval'], 'accept')
+            self.assertEqual(read_state()['requests'], before)
+            forms.clear()
 
-            def approval(preview):
-                return native('UserPromptSubmit', prompt=preview['confirmation'], turn_id='host-turn')
+            (root / 'hold-update').touch()
+            pending_update = asyncio.create_task(call('check_updates'))
+            try:
+                async def wait_for_update():
+                    while not (root / 'update-started').exists():
+                        await asyncio.sleep(0.01)
 
-            def apply_args(preview):
-                return {'session_id': 'host-session', 'batch_id': preview['batch_id']}
+                await asyncio.wait_for(wait_for_update(), timeout=3)
+                self.assertEqual((await call('probe_approval'))['approval'], 'accept')
+                self.assertFalse(pending_update.done())
+            finally:
+                (root / 'release-update').touch()
+                self.assertEqual((await pending_update)['status'], 'latest')
+            forms.clear()
+
+            for tool in ('batch_status', 'review_delivery'):
+                interrupted = args_for(await prepare(tool))
+                batch_path = state_dir / ('batch-' + interrupted['batch_id'] + '.json')
+                batch = json.loads(batch_path.read_text())
+                batch.update(status='running', execution_pid=os.getpid())
+                batch_path.write_text(json.dumps(batch))
+                self.assertEqual((await call(tool, interrupted))['status'], 'running')
+                process = subprocess.Popen([sys.executable, '-c', 'pass'])
+                self.assertEqual(process.wait(), 0)
+                batch.update(execution_pid=process.pid)
+                batch_path.write_text(json.dumps(batch))
+                before = read_state()['requests']
+                recovered = await call(tool, interrupted)
+                self.assertEqual(recovered['status'], 'needs_ai_recovery')
+                self.assertEqual(json.loads(batch_path.read_text())['status'], 'needs_ai_recovery')
+                self.assertEqual(await call('batch_status', interrupted, connection=other), recovered)
+                self.assertEqual(read_state()['requests'], before)
+                self.assertEqual(forms, [])
 
             preview = await prepare('ready')
-            self.assertIn('old', preview['preview'])
-            self.assertEqual(native('PreToolUse', tool_name='mcp__feishu-assistant__prepare_delivery',
-                                    tool_input={'session_id': 'host-session'}), {})
-            denied = native('PreToolUse', tool_name='mcp__feishu-assistant__apply_delivery',
-                            tool_input={'session_id': 'other'})
-            self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
+            args = args_for(preview)
+            wrong = {**args, 'session_id': 'other'}
             before = read_state()['requests']
-            await call('apply_delivery', apply_args(preview), error='not approved')
-            await call('apply_delivery', {**apply_args(preview), 'session_id': 'other'}, error='this session')
+            await call('review_delivery', wrong, error='this session')
+            await call('batch_status', wrong, error='this session')
+            self.assertEqual(native('PreToolUse', tool_name='mcp__feishu-assistant__review_delivery', tool_input=args), {})
+            denied = native('PreToolUse', tool_name='mcp__feishu-assistant__review_delivery', tool_input=wrong)
+            self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
+            self.assertIn('MCP', native('UserPromptSubmit', prompt=preview['confirmation'], turn_id='fixture')['reason'])
+            self.assertEqual((await call('batch_status', args))['status'], 'awaiting_confirmation')
+            async with stdio_client(params) as (plain_read, plain_write), ClientSession(plain_read, plain_write) as plain:
+                await plain.initialize()
+                self.assertEqual((await call('probe_approval', connection=plain))['approval'], 'unsupported')
+                self.assertEqual((await call('review_delivery', args, connection=plain))['approval'], 'unsupported')
             self.assertEqual(read_state()['requests'], before)
-            self.assertRegex(preview['confirmation'], r'^确认飞书 [a-f0-9]{32} [a-f0-9]{12}$')
-            self.assertIn('已登记确认', native('UserPromptSubmit', prompt='\x60\x60\x60\n' +
-                                               preview['confirmation'] + '\n\x60\x60\x60',
-                                               turn_id='host-turn')['systemMessage'])
-            result = await call('apply_delivery', apply_args(preview))
+            self.assertEqual(forms, [])
+
+            reply = types.ElicitResult(action='accept', meta={'approvals_reviewer': 'auto_review'})
+            result = await call('review_delivery', args)
             self.assertEqual((result['status'], result['feedback_status']), ('complete', 'success'))
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (1, 1))
             before = read_state()['requests']
-            self.assertEqual(await call('apply_delivery', apply_args(preview)), result)
+            self.assertEqual(await call('review_delivery', args, connection=other), result)
+            self.assertEqual(await call('batch_status', args, connection=other), result)
             self.assertEqual(read_state()['requests'], before)
+            self.assertEqual(len(forms), 1)
+            self.assertEqual(forms[0].requestedSchema['properties'], {})
+            for field in ('preview', 'feedback_preview', 'confirmation'):
+                self.assertIn(preview[field], forms[0].message)
             self.assertEqual((await prepare('ready'))['status'], 'already_current')
 
+            reply = types.ElicitResult(action='accept')
             preview = await prepare('stale')
             update_state(revision=9)
-            approval(preview)
-            self.assertEqual((await call('apply_delivery', apply_args(preview)))['result_status'], '失败')
+            self.assertEqual((await call('review_delivery', args_for(preview)))['result_status'], '失败')
             self.assertEqual(read_state()['writes'], 1)
 
             preview = await prepare('recover this')
+            args = args_for(preview)
             update_state(timeout=True, reject_receipt=True)
-            approval(preview)
-            self.assertEqual((await call('apply_delivery', apply_args(preview)))['status'], 'needs_ai_recovery')
+            self.assertEqual((await call('review_delivery', args))['status'], 'needs_ai_recovery')
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (2, 2))
-            self.assertEqual((await call('reconcile_delivery', apply_args(preview)))['observation'], 'matched')
-            self.assertEqual((await call('finalize_delivery', apply_args(preview)))['feedback_status'], 'failed')
-            self.assertEqual((await call('retry_delivery_feedback', apply_args(preview)))['status'], 'complete')
+            self.assertEqual((await call('reconcile_delivery', args))['observation'], 'matched')
+            self.assertEqual((await call('finalize_delivery', args))['feedback_status'], 'failed')
+            self.assertEqual((await call('retry_delivery_feedback', args))['status'], 'complete')
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (2, 4))
             self.assertEqual(sum(method == 'PATCH' for method, _ in read_state()['requests']), 2)
             self.assertEqual(json.loads(session.read_text())['identity'], cached_identity)
 
-            preview = await prepare('unknown receipt')
+            args = args_for(await prepare('unknown receipt'))
             update_state(timeout=False, receipt_timeout=True)
-            approval(preview)
-            self.assertEqual((await call('apply_delivery', apply_args(preview)))['feedback_status'], 'unknown')
-            await call('retry_delivery_feedback', apply_args(preview), error='definite failed send')
+            self.assertEqual((await call('review_delivery', args))['feedback_status'], 'unknown')
+            await call('retry_delivery_feedback', args, error='definite failed send')
+            self.assertEqual((read_state()['writes'], read_state()['receipts']), (3, 5))
+            update_state(receipt_timeout=False)
+
+            for decision, status in (('decline', 'declined'), ('cancel', 'cancelled')):
+                args = args_for(await prepare(decision))
+                reply = types.ElicitResult(action=decision)
+                self.assertEqual((await call('review_delivery', args))['status'], status)
+                shown = len(forms)
+                self.assertEqual((await call('batch_status', args, connection=other))['status'], status)
+                self.assertEqual((await call('review_delivery', args, connection=other))['status'], status)
+                self.assertEqual(len(forms), shown)
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (3, 5))
 
-            preview = await prepare('concurrent')
-            update_state(receipt_timeout=False)
-            approval(preview)
-            same_batch = await asyncio.gather(*(call('apply_delivery', apply_args(preview)) for _ in range(2)))
-            self.assertTrue(all(entry['status'] in {'running', 'complete'} for entry in same_batch))
-            self.assertEqual((await call('apply_delivery', apply_args(preview)))['status'], 'complete')
+            args = args_for(await prepare('bad response'))
+            reply = types.ElicitResult(action='accept', content={'unexpected': 'value'})
+            self.assertEqual((await call('review_delivery', args))['approval'], 'invalid_response')
+            reply = types.ErrorData(code=types.INTERNAL_ERROR, message='fixture protocol error')
+            self.assertEqual((await call('review_delivery', args))['approval'], 'host_error')
+
+            args = args_for(await prepare('concurrent'))
+            reply = types.ElicitResult(action='accept', content={})
+            pause = True
+            pending = asyncio.create_task(call('review_delivery', args))
+            try:
+                await asyncio.wait_for(form_ready.wait(), timeout=5)
+                shown = len(forms)
+                self.assertEqual((await call('review_delivery', args, connection=other))['approval'], 'in_progress')
+                self.assertEqual(len(forms), shown)
+                self.assertEqual((read_state()['writes'], read_state()['receipts']), (3, 5))
+            finally:
+                release_form.set()
+            self.assertEqual((await pending)['status'], 'complete')
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (4, 6))
 
-            preview = await prepare('cancelled')
-            approval(preview)
-            native('UserPromptSubmit', prompt='取消飞书', turn_id='cancel-turn')
-            self.assertEqual((await call('apply_delivery', apply_args(preview)))['status'], 'cancelled')
+            form_ready.clear()
+            release_form.clear()
+            args = args_for(await prepare('revoked'))
+            pending = asyncio.create_task(call('review_delivery', args))
+            try:
+                await asyncio.wait_for(form_ready.wait(), timeout=5)
+                self.assertEqual(native('UserPromptSubmit', prompt='取消飞书', turn_id='fixture-cancel'), {})
+            finally:
+                release_form.set()
+            self.assertEqual((await pending)['status'], 'cancelled')
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (4, 6))
 
-            preview = await prepare('receipt interruption')
-            approval(preview)
-            batch = hook_home / 'state' / ('batch-' + preview['batch_id'] + '.json')
-            pending = json.loads(batch.read_text())
-            pending.update(status='business_done', feedback_status='pending', result={
-                'result_status': '成功', 'item_results': 'Fixture verified',
-                'actual_links': '', 'failure_reason': '',
-            })
-            batch.write_text(json.dumps(pending))
-            self.assertEqual((await call('retry_delivery_feedback', apply_args(preview)))['status'], 'complete')
+            form_ready.clear()
+            release_form.clear()
+            args = args_for(await prepare('host interrupted review'))
+            request_id = client._request_id
+            reply = types.ElicitResult(action='cancel')
+            pending = asyncio.create_task(call('review_delivery', args))
+            try:
+                await asyncio.wait_for(form_ready.wait(), timeout=5)
+                await client.send_notification(types.ClientNotification(types.CancelledNotification(
+                    params=types.CancelledNotificationParams(requestId=request_id, reason='fixture host interrupt'),
+                )))
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+                for _ in range(50):
+                    result = await call('batch_status', args, connection=other)
+                    if result['status'] == 'cancelled':
+                        break
+                    await asyncio.sleep(0.02)
+                self.assertEqual(result['status'], 'cancelled')
+                shown = len(forms)
+                self.assertEqual(await call('review_delivery', args, connection=other), result)
+                self.assertEqual(len(forms), shown)
+            finally:
+                release_form.set()
+            self.assertEqual((read_state()['writes'], read_state()['receipts']), (4, 6))
+
+            pause = False
+            worker = root / 'test-batch-worker.py'
+            work_log = root / 'test-batch-worker.log'
+            worker.write_text(textwrap.dedent('''
+                import json, os, sys
+                from pathlib import Path
+                with Path(sys.argv[1]).open('a') as log:
+                    log.write('run\\n')
+                Path(os.environ['FEISHU_RESULT_PATH']).write_text(json.dumps({
+                    'result_status': '成功', 'item_results': 'fixture', 'actual_links': '', 'failure_reason': '',
+                }))
+            '''))
+
+            def prepare_local(batch_id, *, form):
+                plan = {'id': batch_id, 'session_id': 'host-session', 'expires_at': time.time() + 60,
+                        'preview': 'Update exactly one fixture file', 'argv': [sys.executable, str(worker), str(work_log)],
+                        'files': [{'path': str(worker), 'sha256': hashlib.sha256(worker.read_bytes()).hexdigest()}],
+                        'result_path': str(root / (batch_id + '.result.json')), 'identity': identity,
+                        'feedback': {'receive_id': identity['open_id'], 'uuid': str(uuid.uuid4()),
+                                     'template': ('{result_status} {item_results} {actual_links} {failure_reason} '
+                                                  '发起人：<at user_id="ou_fake">Example User</at>')}}
+                if form:
+                    plan['approval'] = 'mcp'
+                request = root / (batch_id + '.plan.json')
+                request.write_text(json.dumps(plan))
+                command = shlex.split(handlers['PreToolUse'][0]['hooks'][0]['command'])
+                prepared = subprocess.run([*command, 'prepare', str(request)], env=env,
+                                          capture_output=True, text=True, check=True)
+                return json.loads(prepared.stdout)
+
+            old = args_for(prepare_local('older-local-batch', form=False))
+            await call('review_batch', old, error='Prepare a new preview')
+            for action, status in (('decline', 'declined'), ('cancel', 'cancelled'), ('accept', 'complete')):
+                preview = prepare_local('local-' + action, form=True)
+                args = args_for(preview)
+                reply = types.ElicitResult(action=action)
+                await call('review_batch', {**args, 'session_id': 'wrong'}, error='this session')
+                allowed = native('PreToolUse', tool_name='mcp__feishu-assistant__review_batch', tool_input=args)
+                self.assertEqual(allowed, {})
+                denied = native('PreToolUse', tool_name='mcp__feishu-assistant__review_batch',
+                                tool_input={**args, 'session_id': 'wrong'})
+                self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
+                if action == 'accept':
+                    self.assertIn('MCP', native('UserPromptSubmit', prompt=preview['confirmation'],
+                                                turn_id='fixture-turn')['reason'])
+                    self.assertEqual((await call('batch_status', args))['status'], 'awaiting_confirmation')
+                    async with stdio_client(params) as (plain_read, plain_write), ClientSession(plain_read, plain_write) as plain:
+                        await plain.initialize()
+                        self.assertEqual((await call('review_batch', args, connection=plain))['approval'], 'unsupported')
+                    self.assertFalse(work_log.exists())
+                self.assertEqual((await call('review_batch', args))['status'], status)
+                for field in ('preview', 'feedback_preview', 'confirmation'):
+                    self.assertIn(preview[field], forms[-1].message)
+                shown = len(forms)
+                self.assertEqual((await call('review_batch', args, connection=other))['status'], status)
+                self.assertEqual(len(forms), shown)
+                self.assertEqual((await call('batch_status', args, connection=other))['status'], status)
+            self.assertEqual(work_log.read_text(), 'run\n')
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (4, 7))

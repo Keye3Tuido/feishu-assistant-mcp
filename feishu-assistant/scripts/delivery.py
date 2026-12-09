@@ -149,7 +149,7 @@ def prepare(project, session_id, content, evidence):
     identity = {key: session['identity'][key] for key in ('open_id', 'tenant_key', 'name')}
     signature = '<at user_id="' + identity['open_id'] + '">' + identity['name'] + '</at>'
     plan = {
-        'id': batch_id, 'session_id': session_id, 'expires_at': time.time() + 3600,
+        'id': batch_id, 'session_id': session_id, 'expires_at': time.time() + 3600, 'approval': 'mcp',
         'preview': (f"项目交付同步\n{title}\n{target['url']}\n段落 {target['block_id']} · 修订 {revision}"
                     f"\n\n当前内容\n{old}\n\n替换为\n{new}"),
         'argv': [sys.executable, str(SCRIPT), 'execute', str(payload_path)],

@@ -47,7 +47,7 @@ def authorization_code(config, scopes, verifier):
             self.send_header('Content-Type', 'text/plain; charset=utf-8')
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
-            self.wfile.write('已收到飞书授权结果。请返回终端核对登录身份。'.encode())
+            self.wfile.write('已收到飞书授权结果。请返回发起授权的应用查看结果。'.encode())
 
     with HTTPServer(('127.0.0.1', 8789), Callback) as callback:
         if not webbrowser.open(url):
