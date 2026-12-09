@@ -137,7 +137,7 @@ def delivery_status(project: str) -> dict:
 
 @blocking_tool(PREPARE)
 def prepare_delivery(project: str, session_id: str, content: str, evidence: list[str]) -> dict:
-    """Prepare a complete preview. Show it and the copyable confirmation in chat, then call review_delivery once."""
+    """Prepare a complete preview. Show the operation and feedback preview in chat, then call review_delivery once."""
     with report_error():
         return delivery.prepare(project, session_id, content, evidence)
 
@@ -240,8 +240,8 @@ async def review(ctx, load_batch, session_id, batch_id):
             if batch_already_handled(value):
                 return gate.summary(value)
             preview = gate.preview_for(value)
-            message = ('核对并批准本批飞书操作及完成回执。批次参考可复制，无需输入。\n\n'
-                       + '\n\n'.join(preview[key] for key in ('preview', 'feedback_preview', 'confirmation')))
+            message = (f'核对并批准本批飞书操作及完成回执。\n批次号 {batch_id}\n\n'
+                       + '\n\n'.join(preview[key] for key in ('preview', 'feedback_preview')))
             try:
                 decision = await request_approval(ctx, message, max(0, value['plan']['expires_at'] - time.time()))
             except asyncio.CancelledError:

@@ -266,6 +266,8 @@ class MCPWorkflowTests(unittest.TestCase):
 
             before = read_state()['requests']
             self.assertEqual((await call('probe_approval'))['approval'], 'accept')
+            self.assertEqual(len(forms), 1)
+            self.assertEqual(forms[0].requestedSchema, {'type': 'object', 'properties': {}})
             self.assertEqual(read_state()['requests'], before)
             forms.clear()
 
@@ -321,7 +323,7 @@ class MCPWorkflowTests(unittest.TestCase):
             self.assertEqual(read_state()['requests'], before)
             self.assertEqual(forms, [])
 
-            reply = types.ElicitResult(action='accept', meta={'approvals_reviewer': 'auto_review'})
+            reply = types.ElicitResult(action='accept', content={}, meta={'approvals_reviewer': 'auto_review'})
             result = await call('review_delivery', args)
             self.assertEqual((result['status'], result['feedback_status']), ('complete', 'success'))
             self.assertEqual((read_state()['writes'], read_state()['receipts']), (1, 1))
@@ -330,9 +332,12 @@ class MCPWorkflowTests(unittest.TestCase):
             self.assertEqual(await call('batch_status', args, connection=other), result)
             self.assertEqual(read_state()['requests'], before)
             self.assertEqual(len(forms), 1)
-            self.assertEqual(forms[0].requestedSchema['properties'], {})
-            for field in ('preview', 'feedback_preview', 'confirmation'):
+            self.assertEqual(forms[0].requestedSchema, {'type': 'object', 'properties': {}})
+            self.assertIn(f"批次号 {preview['batch_id']}", forms[0].message)
+            for field in ('preview', 'feedback_preview'):
                 self.assertIn(preview[field], forms[0].message)
+            self.assertNotIn(preview['confirmation'], forms[0].message)
+            self.assertNotIn('可复制', forms[0].message)
             self.assertEqual((await prepare('ready'))['status'], 'already_current')
 
             reply = types.ElicitResult(action='accept')
@@ -481,8 +486,12 @@ class MCPWorkflowTests(unittest.TestCase):
                         self.assertEqual((await call('review_batch', args, connection=plain))['approval'], 'unsupported')
                     self.assertFalse(work_log.exists())
                 self.assertEqual((await call('review_batch', args))['status'], status)
-                for field in ('preview', 'feedback_preview', 'confirmation'):
+                self.assertEqual(forms[-1].requestedSchema, {'type': 'object', 'properties': {}})
+                self.assertIn(f"批次号 {preview['batch_id']}", forms[-1].message)
+                for field in ('preview', 'feedback_preview'):
                     self.assertIn(preview[field], forms[-1].message)
+                self.assertNotIn(preview['confirmation'], forms[-1].message)
+                self.assertNotIn('可复制', forms[-1].message)
                 shown = len(forms)
                 self.assertEqual((await call('review_batch', args, connection=other))['status'], status)
                 self.assertEqual(len(forms), shown)

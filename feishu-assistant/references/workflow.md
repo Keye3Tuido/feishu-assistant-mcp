@@ -35,15 +35,15 @@ python3 scripts/delivery.py bind /absolute/project \
 ## 同步一次交付
 
 1. 用 `prepare_delivery(project, session_id, content, evidence)` 生成预览。提供当前真实会话 ID、拟同步正文和已核实的 HTTPS 依据链接。Codex 可读取 `CODEX_THREAD_ID`，Claude Code 可使用加载技能时展开的会话变量。
-2. 展示文档链接、段落、全部替换前后内容、依据、机器人回执和发起人。把 `confirmation` 原样放入独立纯文本代码块，方便复制。内容已一致时工具返回 `already_current`，无需确认。
-3. 用同一 `session_id` 和 `batch_id` 调用一次 `review_delivery`，提交完整预览及批次参考。Codex 在「请求批准」时让用户点击接受或拒绝，在「完全访问」时自动接受。两种模式都使用无输入表单，批次参考仅供核对。服务收到有效的接受回包后才执行。拒绝和取消结束当前批次，宿主不支持表单时报告结果。文档修订变化后重新预览。段落更新并回读后，机器人按同一批次批准的模板发送回执。
+2. 展示文档链接、段落、全部替换前后内容、依据、机器人回执和发起人。内容已一致时工具返回 `already_current`，无需确认。
+3. 用同一 `session_id` 和 `batch_id` 调用一次 `review_delivery`。无输入表单展示完整预览及批次号。客户端按实际生效的审批策略处理表单。服务收到有效的接受回包后才执行。拒绝和取消结束当前批次，宿主不支持表单时报告结果。文档修订变化后重新预览。段落更新并回读后，机器人按同一批次批准的模板发送回执。
 4. 收到 `needs_ai_recovery` 时，先用 `reconcile_delivery` 回读实际段落。逐字一致时调用 `finalize_delivery` 完成原回执，其他结果保持现场并报告实际观察。已记录业务结果但回执尚未发出，或回执接口明确拒绝且未创建消息时，可调用 `retry_delivery_feedback`，沿用原确认与 UUID。
 
-`delivery_status(project)` 可回读当前绑定的交付段落。用 `batch_status(session_id, batch_id)` 查询已有批次及回执。表单异常时可调用 `probe_approval` 检查客户端回包。探测只展示测试表单，不访问飞书。升级时为旧待确认批次重新预览。
+`delivery_status(project)` 可回读当前绑定的交付段落。用 `batch_status(session_id, batch_id)` 查询已有批次及回执。表单异常时可调用 `probe_approval` 检查客户端回包。探测会请求同样的无输入表单，不访问飞书。`unsupported` 表示客户端未声明表单能力。`decline` 表示客户端返回拒绝，回包无法区分人工拒绝和宿主策略拒绝。升级时为旧待确认批次重新预览。
 
 ## MCP 审批通用批次
 
-创建、编辑、删除文档及发送消息时，助手按[执行器契约](executor.md)准备本地批次，在计划中设 `approval: "mcp"`。展示完整操作、完成回执和可复制的 `confirmation`，注明批次参考仅供核对。再按同一会话和批次 ID 调用一次 `review_batch`，由客户端按上述权限处理无输入表单。表单异常时报告结果并暂停本批次。
+创建、编辑、删除文档及发送消息时，助手按[执行器契约](executor.md)准备本地批次，在计划中设 `approval: "mcp"`。展示完整操作和完成回执，再按同一会话和批次 ID 调用一次 `review_batch`。批次号随无输入表单展示，由客户端按上述权限处理。表单异常时报告结果并暂停本批次。
 
 ## 发布验收
 
