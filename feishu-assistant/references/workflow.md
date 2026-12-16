@@ -19,6 +19,12 @@ python3 scripts/install_mcp.py --host claude-code
 
 `search_documents` 和 `search_messages` 可并行调用，按各自返回的 `has_more` 和 `page_token` 续页。`get_document` 读 Docx 正文，`list_document_blocks` 列出 Docx 块 ID。
 
+## 读取聊天截图与附件
+
+1. 用搜索结果中的消息 ID 调用 `get_message(message_id)`。解析 `items[].body.content` 的 JSON，图文消息需查看段落内的图片元素。
+2. 用同一消息的 ID 调用 `download_message_resource(message_id, file_key, resource_type)`。图片将 `image_key` 传给 `file_key` 并选 `image`，文件传原 `file_key` 并选 `file`。这两项操作使用已绑定用户的读取权限，无需写入审批。
+3. 返回值含本机临时文件路径 `path`、大小 `size_bytes` 和类型 `content_type`。打开文件核验实际内容，使用后删除临时文件。下载失败时报告未读范围。
+
 ## 绑定项目交付位置
 
 1. 在可编辑的飞书 Docx 中留一个专用纯文本段落，例如写入「项目交付占位」。

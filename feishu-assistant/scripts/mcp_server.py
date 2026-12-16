@@ -3,11 +3,15 @@ import asyncio
 from contextlib import contextmanager
 import fcntl
 from functools import partial, wraps
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
+import tempfile
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import anyio
 from mcp import McpError
@@ -31,7 +35,7 @@ WRITE = ToolAnnotations(readOnlyHint=False, openWorldHint=True)
 def report_error():
     try:
         yield
-    except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
+    except (OSError, HTTPException, KeyError, TypeError, json.JSONDecodeError) as error:
         raise ToolError('Feishu data or local binding is unavailable. Check the binding guide and connection.') from error
     except ValueError as error:
         raise ToolError(str(error)) from error
@@ -101,6 +105,54 @@ def search_messages(query: str, page_token: str = '', page_size: int = 30) -> di
             params['page_token'] = page_token
         return delivery.api('POST', '/im/v1/messages/search?' + urlencode(params),
                             session['tokens']['access_token'], {'query': query})
+
+
+@blocking_tool(READ)
+def get_message(message_id: str) -> dict:
+    """Read a visible chat message by ID. Parse items[].body.content for image_key or file_key."""
+    with report_error():
+        path = '/im/v1/messages/' + delivery.object_id(message_id)
+        _, session = delivery.user_session()
+        return delivery.api('GET', path, session['tokens']['access_token'])
+
+
+def save_resource(response, resource_type):
+    mime = response.headers.get('Content-Type', '').split(';')[0].strip().lower()
+    length = response.headers.get('Content-Length')
+    if response.status != 200 or (mime == 'application/json' and not response.headers.get('Content-Disposition')):
+        raise ValueError('Expected a message image or file, but Feishu returned no attachment')
+    if resource_type == 'image' and not (mime.startswith('image/') or mime == 'application/octet-stream'):
+        raise ValueError('Expected an image response from Feishu')
+    suffix = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif'}.get(mime, '.bin')
+    output = tempfile.NamedTemporaryFile(prefix='feishu-resource-', suffix=suffix, delete=False)
+    try:
+        with output:
+            while chunk := response.read(256 * 1024):
+                output.write(chunk)
+            size = output.tell()
+            if not size or (length is not None and size != int(length)):
+                raise ValueError('Feishu resource is empty or incomplete')
+        return {'path': output.name, 'size_bytes': size, 'content_type': mime}
+    except BaseException:
+        Path(output.name).unlink(missing_ok=True)
+        raise
+
+
+@blocking_tool(READ)
+def download_message_resource(message_id: str, file_key: str, resource_type: str) -> dict:
+    """Download to a private local temporary file. Use image + image_key or file + file_key. Remove after use."""
+    with report_error():
+        if resource_type not in {'image', 'file'}:
+            raise ValueError('Use resource_type image or file')
+        path = '/im/v1/messages/' + delivery.object_id(message_id) + '/resources/' + delivery.object_id(file_key)
+        _, session = delivery.user_session()
+        request = Request('https://open.feishu.cn/open-apis' + path + '?type=' + resource_type, method='GET')
+        request.add_unredirected_header('Authorization', 'Bearer ' + session['tokens']['access_token'])
+        try:
+            with urlopen(request, timeout=30) as response:
+                return save_resource(response, resource_type)
+        except HTTPError as error:
+            raise ValueError(f'Feishu resource unavailable (HTTP {error.code}). Check message access and key.') from error
 
 
 @blocking_tool(READ)

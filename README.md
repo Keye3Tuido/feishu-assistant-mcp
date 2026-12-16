@@ -1,6 +1,8 @@
 # Feishu Assistant MCP · 飞书助手
 
-为 Codex 或 Claude Code 绑定你自己的飞书企业自建应用。使用个人 OAuth 搜索聊天和文档、读取资料或管理云文档，通过同一个应用的机器人发送消息和操作回执。
+GitHub 发行包不预设应用或账号。为 Codex 或 Claude Code 绑定自己的飞书企业自建应用后，可使用个人 OAuth 搜索聊天和文档、读取资料或管理云文档，通过同一个应用的机器人发送消息和操作回执。
+
+v2.2.0 新增[聊天原文、截图和附件读取](feishu-assistant/references/workflow.md#读取聊天截图与附件)，修复部分带环境变量的 Python 只读请求被误拦截的问题。升级后请重新安装并核验原生 Hook，重新打开客户端加载新工具。
 
 ## 安装与绑定
 

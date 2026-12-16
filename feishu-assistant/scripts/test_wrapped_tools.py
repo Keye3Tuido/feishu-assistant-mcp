@@ -47,6 +47,18 @@ class WrappedToolTests(unittest.TestCase):
         for cmd in ("git status --short", "cat /tmp/feishu-skill.md", "curl https://open.feishu.cn/open-apis/docx/v1/documents/d/raw_content"):
             self.assertEqual(self.decision("functions.exec", self.wrapped("exec_command", {"cmd": cmd})), {})
 
+    def test_python_read_with_environment_prefix(self):
+        prefix = 'PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$HOME/.codex/skills/feishu-assistant/scripts" '
+        body = 'import urllib.request; urllib.request.Request("https://open.feishu.cn/open-apis/im/v1/messages/msg/resources/img?type=image", method="GET")'
+        for invocation in ("python3 -B -c '" + body + "'", "/usr/bin/python3 - <<'PY'\n" + body + "\nPY"):
+            command = prefix + invocation
+            self.assertEqual(gate.command_kind(command), 'read')
+            self.assertEqual(self.decision('exec_command', {'cmd': command}), {})
+            self.assertEqual(self.decision('functions.exec', self.wrapped('exec_command', {'cmd': command})), {})
+            for blocked in (command.replace('"GET"', '"POST"'), command.replace('"GET"', 'method'),
+                            command + '\ncurl -X DELETE https://open.feishu.cn/open-apis/drive/v1/files/f'):
+                self.assertEqual(self.decision('exec_command', {'cmd': blocked}).get('decision'), 'deny')
+
     def test_js_literal_object_and_single_quotes_are_supported(self):
         self.assertEqual(self.decision("functions.exec", {"code": "text(await tools.exec_command({cmd:'git status --short',max_output_tokens:1000}));"}), {})
         self.assertEqual(self.decision("functions.exec", {"code": "text(await tools.exec_command({cmd:'curl -X POST https://open.feishu.cn/open-apis/im/v1/messages'}));"}).get("decision"), "deny")

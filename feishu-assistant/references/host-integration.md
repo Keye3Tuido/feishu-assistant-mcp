@@ -26,6 +26,8 @@
 
 通用 CLI 支持 `prepare/read/run/resume/resolve-recovery/retry-feedback/status/probe`，参数见 [执行器契约](executor.md)。脚本异常时返回 `needs_ai_recovery`；助手检查执行器结果与本地批次状态，按 [异常接管](recovery.md) 回查。会话开始、结果核验和收尾按[宿主规则](AGENTS-template.md)执行。用户确认、完整输入摘要、权限回读和未知结果防重规则适用于所有适配器。通用入口不会自动安装任何宿主插件。
 
+Python 只读请求支持在解释器前设置简单环境变量，例如 `PYTHONDONTWRITEBYTECODE=1` 和带引号的 `PYTHONPATH="$HOME/..."`。Hook 继续检查 Python 请求和后续命令。无法静态判断的飞书调用仍会被拒绝。读取消息与图片时优先使用[消息资源工具](workflow.md#读取聊天截图与附件)。
+
 ## 安装与核验
 
 1. 确认宿主的官方回调接口、配置位置、原始用户事件、会话/轮次身份和拒绝语义。按实际接口适配，不照搬另一宿主的事件名或配置文件。

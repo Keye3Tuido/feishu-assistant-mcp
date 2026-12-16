@@ -50,6 +50,12 @@ def reply(req, timeout):
     payload = json.loads(req.data) if req.data else {}
     if path == '/authen/v1/user_info':
         data = state['identity']
+    elif method == 'GET' and path == '/im/v1/messages/om_one':
+        data = {'items': [{'message_id': 'om_one', 'body': {'content': json.dumps({'image_key': 'img_one'})}}]}
+    elif method == 'GET' and path.startswith('/im/v1/messages/om_one/resources/'):
+        assert req.get_header('Authorization') == 'Bearer fixture-user-token'
+        state_file.write_text(json.dumps(state))
+        return Resource(path.split('/resources/')[1])
     elif path == '/auth/v3/tenant_access_token/internal':
         state_file.write_text(json.dumps(state))
         return Reply({'code': 0, 'tenant_access_token': 'fixture-token'})
@@ -88,6 +94,28 @@ def reply(req, timeout):
     if fail:
         raise TimeoutError('simulated loss after patch')
     return Reply({'code': code, 'data': data})
+
+class Resource:
+    status = 200
+
+    def __init__(self, resource):
+        self.data, mime = {
+            'img_one?type=image': (bytes.fromhex('ffd8ff00'), 'image/jpeg'),
+            'file_one?type=file': (b'file', 'application/octet-stream'),
+            'bad?type=image': (b'{}', 'application/json'),
+            'short?type=file': (b'x', 'application/octet-stream'),
+        }[resource]
+        self.headers = {'Content-Type': mime, 'Content-Length': '4'}
+
+    def read(self, size):
+        chunk, self.data = self.data[:size], self.data[size:]
+        return chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
 
 class Reply:
     def __init__(self, value):
@@ -128,7 +156,7 @@ class MCPWorkflowTests(unittest.TestCase):
         }}))
         state.write_text(json.dumps({'identity': identity, 'revision': 7, 'text': 'old', 'writes': 0,
                                      'receipts': 0, 'requests': []}))
-        env = {**os.environ, 'PYTHONPATH': str(scripts), 'WORKFLOW_TEST_STATE': str(state),
+        env = {**os.environ, 'PYTHONPATH': str(scripts), 'WORKFLOW_TEST_STATE': str(state), 'TMPDIR': str(root),
                'FEISHU_ASSISTANT_CONFIG_PATH': str(config), 'FEISHU_ASSISTANT_SESSION_PATH': str(session)}
         setup = subprocess.run([sys.executable, str(scripts / 'delivery.py'), 'bind', str(root),
                                 'https://example.feishu.cn/docx/doc1', 'block1'],
@@ -183,6 +211,14 @@ class MCPWorkflowTests(unittest.TestCase):
             completed = subprocess.run(shlex.split(command), input=raw, env=env,
                                        capture_output=True, text=True, check=True)
             return json.loads(completed.stdout)
+
+        image_read = """PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$HOME/.codex/skills/feishu-assistant/scripts" python3 - <<'PY'
+import urllib.request
+urllib.request.Request("https://open.feishu.cn/open-apis/im/v1/messages/om_one/resources/img_one?type=image", method="GET")
+PY"""
+        self.assertEqual(native('PreToolUse', tool_name='exec_command', tool_input={'cmd': image_read}), {})
+        denied = native('PreToolUse', tool_name='exec_command', tool_input={'cmd': image_read.replace('"GET"', '"POST"')})
+        self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
 
         claude_home = root / 'claude-hooks'
         claude_config = root / 'claude.json'
@@ -264,7 +300,25 @@ class MCPWorkflowTests(unittest.TestCase):
                 self.assertTrue(first['has_more'])
                 self.assertFalse((await call(name, {'query': 'delivery', 'page_token': first['page_token']}))['has_more'])
 
+            self.assertTrue(tools['get_message'].annotations.readOnlyHint)
+            self.assertTrue(tools['download_message_resource'].annotations.readOnlyHint)
+            msg = await call('get_message', {'message_id': 'om_one'})
+            key = json.loads(msg['items'][0]['body']['content'])['image_key']
+            for kind, resource, expected in [('image', key, bytes.fromhex('ffd8ff00')), ('file', 'file_one', b'file')]:
+                args = {'message_id': 'om_one', 'file_key': resource, 'resource_type': kind}
+                result = await call('download_message_resource', args)
+                path = Path(result['path'])
+                self.assertEqual(path.read_bytes(), expected)
+                self.assertEqual(path.stat().st_mode & 0o077, 0)
+                path.unlink()
+            await call('download_message_resource', dict(args, file_key='short'), error='incomplete')
+            await call('download_message_resource', dict(args, file_key='bad', resource_type='image'), error='image')
+            self.assertFalse(list(root.glob('feishu-resource-*')))
             before = read_state()['requests']
+            await call('get_message', {'message_id': '../bad'}, error='object ID')
+            await call('download_message_resource', dict(args, file_key='a/b'), error='object ID')
+            await call('download_message_resource', dict(args, resource_type='other'), error='image or file')
+            self.assertEqual(read_state()['requests'], before)
             self.assertEqual((await call('probe_approval'))['approval'], 'accept')
             self.assertEqual(len(forms), 1)
             self.assertEqual(forms[0].requestedSchema, {'type': 'object', 'properties': {}})

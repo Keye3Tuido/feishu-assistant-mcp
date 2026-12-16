@@ -153,13 +153,35 @@ def shell_substitutions(command):
     return output
 
 
+# Only peel simple leading assignments. Never evaluate shell expressions or
+# tokenize the Python source inside a here-document as shell arguments.
+PYTHON_ENV = re.compile(
+    r"""[ \t]*[A-Za-z_][A-Za-z0-9_]*=(?:[A-Za-z0-9_./:+~-]*|'[^'\r\n]*'|"""
+    r'''"(?:\$(?:HOME|\{HOME\})/)?[^"$\\\x60\r\n]*")[ \t]+'''
+)
+
+
+def python_invocation(command):
+    start = 0
+    while (assignment := PYTHON_ENV.match(command, start)):
+        start = assignment.end()
+    if start and re.match(r'(?:[A-Za-z0-9_./+-]+/)?python[\d.]*[ \t]', command[start:]):
+        return command[start:]
+    return command
+
+
 def command_kind(command, depth=0):
     """Inspect ordinary shell/HTTP/Python invocations without executing them."""
     if depth > 20:
         return 'unknown'
+    invocation = python_invocation(command)
+    if invocation != command:
+        kind = command_kind(invocation, depth + 1)
+        if kind != 'local':
+            return kind
     # Parse heredoc bodies as Python before shell tokenization: Python string
     # quoting has different rules and must not be interpreted as shell quoting.
-    heredoc = re.match(r"\s*(\S*python[\d.]*)\s+-?\s*<<\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2\s*\n(.*?)\n\3[ \t]*(?:\n|$)", command, re.S)
+    heredoc = re.match(r"\s*(\S*python[\d.]*)\s+(?:-B\s+)?-?\s*<<\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2\s*\n(.*?)\n\3[ \t]*(?:\n|$)", command, re.S)
     if heredoc:
         body = heredoc[4]
         if not heredoc[2] and ('$' in body or '`' in body):
@@ -1140,6 +1162,7 @@ def hook(event):
         workflow_tool = re.fullmatch(r'mcp__feishu[-_]assistant__([a-z_]+)', tool)
         if workflow_tool and workflow_tool[1] in {
             'binding_status', 'check_updates', 'search_documents', 'search_messages', 'get_document',
+            'get_message', 'download_message_resource',
             'list_document_blocks', 'delivery_status', 'batch_status', 'prepare_delivery', 'probe_approval',
             'review_delivery', 'review_batch',
             'reconcile_delivery', 'finalize_delivery', 'retry_delivery_feedback',
