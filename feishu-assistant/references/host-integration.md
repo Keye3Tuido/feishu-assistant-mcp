@@ -38,3 +38,9 @@ Python 只读请求支持在解释器前设置简单环境变量，例如 `PYTHO
 探针未被拦截时保留“本次调用未被拦截”的结果，检查命令解析及外层/内层工具事件后再归因。配置已登记、用户已启用、分类器能识别请求和宿主执行了拒绝是分别需要证据的状态。Codex 包装调用的支持范围及限制见适配说明。
 
 随包提供 [Codex 适配](../adapters/codex/INSTALL.md)和 [Claude Code 适配](../adapters/claude-code/INSTALL.md)。只读任务可直接使用官方 API。需要在同一台电脑使用原版和通用版的写入功能时，分别使用独立的宿主配置。每个生效配置只启用一个飞书确认 Hook，避免另一套 Hook 对非本套执行入口作出不同判定。
+
+## DeepSeek Harness
+
+DSH 使用仓库内的 [Bundle 适配器](../adapters/dsh/README.md)，而不是 Codex/Claude Code 的原生 Hook。Bundle 注册本机 stdio MCP 和两个 DSH 工具：探测审批，以及绑定当前 Agent 会话的批次审批。它将 DSH `approval` 服务的 `allowed-once`、`rejected`、`cancelled` 和 `unavailable` 分别映射为 MCP 的接受、拒绝、取消和错误；只有接受才会到达现有飞书执行器。
+
+适配器不拦截 Bash、终端、浏览器或绕过 MCP 的飞书 API 调用。若宿主未提供可用的审批回答器，调用失败并保持批次待确认，不得改用聊天文本、终端输入或重复执行。运行版本需满足 Bundle 的 `engines.dsh`；当前实现按 DSH `0.3.0-rc.5` 验证。

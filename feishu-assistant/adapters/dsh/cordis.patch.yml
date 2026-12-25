@@ -1,0 +1,18 @@
+- insert:
+    - id: feishu-assistant-dsh-mcp
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        serverName: feishu-dsh
+        transport: stdio
+        command: !!js '(process.env.FEISHU_ASSISTANT_DSH_STATE_DIR || process.env.HOME + "/.feishu-assistant") + "/mcp/venv/bin/python"'
+        args:
+          - !!js '(process.env.FEISHU_ASSISTANT_DSH_SKILL_ROOT || process.env.HOME + "/.dsh/skills/feishu-assistant") + "/scripts/mcp_server.py"'
+        env:
+          FEISHU_ASSISTANT_GATE_HOME: !!js '(process.env.FEISHU_ASSISTANT_DSH_STATE_DIR || process.env.HOME + "/.feishu-assistant") + "/hooks/dsh"'
+          FEISHU_ASSISTANT_CONFIG_PATH: !!js '(process.env.FEISHU_ASSISTANT_DSH_STATE_DIR || process.env.HOME + "/.feishu-assistant") + "/app-config.json"'
+          FEISHU_ASSISTANT_SESSION_PATH: !!js '(process.env.FEISHU_ASSISTANT_DSH_STATE_DIR || process.env.HOME + "/.feishu-assistant") + "/session.json"'
+    - id: feishu-assistant-dsh-approval
+      name: "@keye3tuido/dsh-feishu-assistant"
+      config:
+        stateDir: !!js 'process.env.FEISHU_ASSISTANT_DSH_STATE_DIR || process.env.HOME + "/.feishu-assistant"'
+        skillRoot: !!js 'process.env.FEISHU_ASSISTANT_DSH_SKILL_ROOT || process.env.HOME + "/.dsh/skills/feishu-assistant"'

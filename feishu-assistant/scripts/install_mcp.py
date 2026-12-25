@@ -118,7 +118,7 @@ def install_guidance(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--host', required=True, choices=('codex', 'claude-code'))
+    parser.add_argument('--host', required=True, choices=('codex', 'claude-code', 'dsh'))
     parser.add_argument('--state-dir', type=Path, default=Path.home() / '.feishu-assistant')
     parser.add_argument('--gate-home', type=Path)
     parser.add_argument('--config', type=Path)
@@ -126,8 +126,10 @@ def main():
     args = parser.parse_args()
     if sys.version_info < (3, 10):
         parser.error('Use Python 3.10 or later')
-    host = shutil.which('codex' if args.host == 'codex' else 'claude')
-    if not host:
+    if args.host == 'dsh':
+        if any((args.gate_home, args.config, args.session)):
+            parser.error('DSH uses the binding paths under --state-dir; see the DSH adapter README')
+    elif not shutil.which('codex' if args.host == 'codex' else 'claude'):
         parser.error('Install the selected host CLI first')
     root = args.state_dir.expanduser().resolve()
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -150,6 +152,12 @@ def main():
             subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True)
         subprocess.run([str(interpreter), '-m', 'pip', 'install', *dependencies], check=True)
     subprocess.run([str(interpreter), '-c', 'from mcp.server.fastmcp import FastMCP'], check=True)
+    if args.host == 'dsh':
+        print('DSH MCP Python ready: ' + str(interpreter))
+        print('Install the Feishu Assistant bundle from the DSH Plugins page; this installer does not modify DSH.')
+        if root != (Path.home() / '.feishu-assistant').resolve():
+            print('Set FEISHU_ASSISTANT_DSH_STATE_DIR in the DSH host environment to: ' + str(root))
+        return
     env = {key: str(path.expanduser().resolve()) for key, path in env.items()}
     overrides = {key: env[key] for key, value in (
         ('FEISHU_ASSISTANT_GATE_HOME', args.gate_home), ('FEISHU_ASSISTANT_CONFIG_PATH', args.config),

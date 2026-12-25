@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "entries": [
+    "DEP-05|feishu-assistant/scripts/delivery.py|os.environ",
+    "DEP-05|feishu-assistant/scripts/gate_core.py|os.environ",
+    "DEP-05|feishu-assistant/scripts/install_mcp.py|os.environ",
+    "DEP-05|feishu-assistant/scripts/skill_update.py|os.environ"
+  ]
+}

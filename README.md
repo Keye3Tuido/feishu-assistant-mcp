@@ -16,6 +16,8 @@ v2.2.0 新增[聊天原文、截图和附件读取](feishu-assistant/references/
 
 用一条命令把 `feishu-assistant` 注册到本地 MCP 客户端，复用已授权的用户和机器人。可分页搜索文档及聊天、读取 Docx，并把交付结果同步到项目绑定的专用段落。交付通过一次 MCP 表单审批，覆盖段落更新和机器人回执。 [MCP 安装和工作流指南](feishu-assistant/references/workflow.md)
 
+DeepSeek Harness 可从仓库安装 [DSH 适配器](feishu-assistant/adapters/dsh/README.md)，复用本机飞书绑定，用当前 DSH 会话的原生审批处理写入、发信和项目交付。该适配器不拦截任意终端或浏览器操作。
+
 安装 MCP 依赖后，可在仓库根目录运行模拟。测试连接真实 stdio MCP 客户端，覆盖宿主事件、批次写入与回读。
 
 ```bash

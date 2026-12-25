@@ -1,0 +1,12 @@
+{
+  "name": "@keye3tuido/dsh-feishu-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Connect the local Feishu Assistant and review batches through DeepSeek Harness approval.",
+  "type": "module",
+  "engines": { "dsh": "^0.3.0-rc.5" },
+  "exports": { ".": "./index.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "files": ["index.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "dependencies": { "@modelcontextprotocol/sdk": "1.32.3" }
+}

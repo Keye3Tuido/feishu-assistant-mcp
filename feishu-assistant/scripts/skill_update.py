@@ -50,6 +50,8 @@ REQUIRED_FILES = {
     'adapters/codex/install.py', 'adapters/codex/runtime.py', 'adapters/codex/INSTALL.md',
     'adapters/claude-code/install.py', 'adapters/claude-code/runtime.py',
     'adapters/claude-code/INSTALL.md',
+    'adapters/dsh/package.json', 'adapters/dsh/index.js', 'adapters/dsh/cordis.patch.yml', 'adapters/dsh/README.md',
+    'adapters/dsh/icon.svg', 'adapters/dsh/locale/en.json', 'adapters/dsh/locale/zh.json',
 }
 
 
@@ -75,7 +77,7 @@ def safe_member(name: str) -> bool:
 
 def maintained_file(name: str) -> bool:
     return name in {'SKILL.md', 'VERSION', 'assets/app-config.example.json'} or bool(re.fullmatch(
-        r'(?:references/[A-Za-z0-9_-]+\.md|scripts/[A-Za-z0-9_-]+\.py|adapters/(?:codex|claude-code)/(?:[A-Za-z0-9_-]+\.py|INSTALL\.md))', name))
+        r'(?:references/[A-Za-z0-9_-]+\.md|scripts/[A-Za-z0-9_-]+\.py|adapters/(?:codex|claude-code)/(?:[A-Za-z0-9_-]+\.py|INSTALL\.md)|adapters/dsh/(?:package\.json|index\.js|cordis\.patch\.yml|README\.md|icon\.svg|locale/(?:en|zh)\.json))', name))
 
 
 def config_path():

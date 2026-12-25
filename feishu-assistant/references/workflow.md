@@ -13,6 +13,8 @@ python3 scripts/install_mcp.py --host claude-code
 
 自定义安装可传 `--config`、`--session` 和 `--gate-home`。MCP 与宿主 Hook 使用同一套私有配置、用户会话和批次目录。Codex 默认使用 `~/.feishu-assistant/hooks/codex`，Claude Code 默认使用 `~/.feishu-assistant/hooks/claude-code`。
 
+DeepSeek Harness 的 `python3 scripts/install_mcp.py --host dsh` 只准备 Python 环境。另从项目仓库安装 DSH 适配 Bundle；它复用本机绑定并注册 `mcp__feishu-dsh__*` 工具。它使用 `hooks/dsh` 独立批次目录，不安装 Hook。
+
 升级后重新运行对应的安装命令以同步 MCP 依赖，再重新打开客户端加载服务。安装器保留原有绑定和宿主工具设置。传入 `--config`、`--session` 或 `--gate-home` 时，仅覆盖对应路径。
 
 先调用 `binding_status` 检查本地配置，再用 `verify=true` 回读已绑定用户并检查应用令牌。MCP 审批要求客户端支持标准表单。通用飞书写入和发信按[宿主接入](host-integration.md)安装并核验 Hook。
@@ -50,6 +52,8 @@ python3 scripts/delivery.py bind /absolute/project \
 ## MCP 审批通用批次
 
 创建、编辑、删除文档及发送消息时，助手按[执行器契约](executor.md)准备本地批次，在计划中设 `approval: "mcp"`。展示完整操作和完成回执，再按同一会话和批次 ID 调用一次 `review_batch`。批次号随无输入表单展示，由客户端按上述权限处理。表单异常时报告结果并暂停本批次。
+
+在 DSH 中，准备阶段用 `$DSH_SESSION_ID`，通用计划通过 `FEISHU_ASSISTANT_GATE_HOME` 指向同一 DSH 批次目录。展示完整预览后，调用 `feishu_dsh_review_batch(kind, batch_id)`：通用批次用 `kind="batch"`，项目交付用 `kind="delivery"`。适配器从 DSH 取得真实会话 ID，只把宿主的一次性批准转为接受。审批能力使用 `feishu_dsh_probe_approval` 检查；拒绝、取消或审批不可用时停止，不改走终端或普通聊天确认。
 
 ## 发布验收
 

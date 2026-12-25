@@ -1,0 +1,13 @@
+# Generated and maintained by cleararch (auto: true). Components follow the source tree;
+# fix a layer by editing it, and set confirmed: true once the layers are right.
+# Set auto: false to stop automatic updates. Comments at the top or above a component are kept.
+version: 1
+auto: true
+confirmed: true
+layers: [usecases, adapters, unclassified]
+components:
+  - { name: feishu-assistant-adapters, layer: adapters, path: feishu-assistant/adapters }
+  - { name: feishu-assistant-scripts, layer: usecases, path: feishu-assistant/scripts }
+tests: [feishu-assistant/scripts/test_*.py]
+forbidden:
+  usecases: [windows.h, sqlite3*, cocos2d*, qt*, sdl*, gl/*, vulkan/*, react*, vue, express, "@nestjs/*", typeorm, prisma, "@prisma/*", django*, flask*, fastapi*, sqlalchemy*, requests, java.sql.*, javax.*, jakarta.*, org.springframework*, android.*]

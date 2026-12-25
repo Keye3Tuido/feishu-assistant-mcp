@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "version": "v2.2.0",
+  "components": {
+    "feishu-assistant-adapters": {
+      "name": "feishu-assistant-adapters",
+      "fan_in": 0,
+      "fan_out": 0,
+      "instability": null,
+      "classes": 0,
+      "abstracts": 0,
+      "abstractness": null,
+      "distance": null,
+      "zone": null
+    },
+    "feishu-assistant-scripts": {
+      "name": "feishu-assistant-scripts",
+      "fan_in": 0,
+      "fan_out": 0,
+      "instability": null,
+      "classes": 3,
+      "abstracts": 0,
+      "abstractness": 0.0,
+      "distance": null,
+      "zone": null
+    }
+  }
+}
