@@ -10,7 +10,9 @@ const mock = registerHooks({
     return next(specifier, context);
   },
 });
-export const ElicitRequestSchema = {}, ErrorCode = {}, McpError = Error;
+export const ElicitRequestSchema = {}, ErrorCode = {}, McpError = class extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+};
 export class StdioClientTransport { constructor(config) { this.env = config.env; } }
 export class Client {
   constructor(_, options) { this.capabilities = options.capabilities; }
@@ -25,17 +27,30 @@ export class Client {
 }
 const tools = new Map();
 let answer, dispose, prompts = 0;
-const exec = { callId: 'review-id', agent: { session: { id: 'live' } }, signal: new AbortController().signal };
+const exec = { callId: 'review-id', agent: { session: { id: 'live', header: {} } }, signal: new AbortController().signal };
 const review = (args, call) => tools.get('feishu_dsh_review_batch').execute(args, call);
 const status = (args, call) => tools.get('feishu_dsh_batch_status').execute(args, call);
+
+const probe = call => tools.get("feishu_dsh_probe_approval").execute({}, call);
+const batchForm = id => ({ message: `核对并批准本批飞书操作及完成回执。\n批次号 ${id}\n\n预览与回执`,
+  requestedSchema: { type: "object", properties: {} } });
+const session = exec.agent.session;
+const full = "danger-full-access";
+const spec = { sandbox: full, approval: "never" };
+let current = "workspace-write", preset = spec, manual = "cancelled", detach, attach;
+const presets = {
+  current(value) { assert.equal(value, session); return current; },
+  resolve(name) { assert.equal(name, full); return preset; },
+};
 
 // Import after this fixture module has initialized the mock SDK exports.
 before(async () => {
   const { apply } = await import('./index.js');
   mock.deregister();
   dispose = apply({
+    inject(keys, fn) { assert.deepEqual(keys, ["permissionPresets"]); attach = () => { detach = fn({ permissionPresets: presets }); }; attach(); },
     tools: { register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name); } },
-    approval: { request({ callId }) { assert.equal(callId, exec.callId); prompts++; return 'cancelled'; } },
+    approval: { request({ callId }) { assert.equal(callId, exec.callId); prompts++; return manual; } },
     effect: fn => fn(),
   }, { stateDir: '/isolated', skillRoot: '/skill' });
 });
@@ -52,7 +67,7 @@ test('cancel, query and replay all use the DSH session; no second form', async (
       assert.deepEqual(client.capabilities, {});
       assert.equal(client.handler, undefined);
     } else if (methods.length === 1) {
-      const params = { message: `预览\n批次号 ${args.batch_id}\n`, requestedSchema: { type: 'object', properties: {} } };
+      const params = batchForm(args.batch_id);
       assert.equal((await client.handler({ params }, {})).action, 'cancel');
     }
     return { batch_id: args.batch_id, status: 'cancelled', feedback_status: 'not_due' };
@@ -102,4 +117,92 @@ test('preserve recovery instructions and distinguish cancellation after a write'
   }
   answer = () => ({ batch_id: 'another', status: 'complete' });
   await assert.rejects(status(args, exec), /Unexpected Feishu batch ID/);
+});
+test("check live permission at form time; no prompt for batch or delivery in Full Access", async () => {
+  const before = prompts;
+  answer = async (client, call) => {
+    assert.equal(call.arguments.session_id, session.id);
+    const form = { params: batchForm(args.batch_id) };
+    current = full;
+    assert.deepEqual(await client.handler(form, {}), { action: "accept", content: {} });
+    await assert.rejects(client.handler(form, {}), /no-input/);
+    return { batch_id: args.batch_id, status: "complete" };
+  };
+  for (const kind of ["batch", "delivery"]) {
+    current = "workspace-write";
+    const result = await review({ ...args, kind }, exec);
+    assert.equal(result.approval_source, "dsh-full-access");
+    assert.equal(result.approval_requested, false);
+  }
+  assert.equal(prompts, before);
+});
+
+test("only the stock full preset qualifies; native decisions stay final", async () => {
+  answer = async (client, call) => {
+    const { action } = await client.handler({ params: batchForm(call.arguments.batch_id) }, {});
+    return { batch_id: args.batch_id, approval: action };
+  };
+  for (const [key, knobs] of [["custom", spec], ["auto", spec], ["workspace-write", spec],
+    [full, { ...spec, approval: "ask" }], [full, { ...spec, sandbox: "read-only" }]]) {
+    current = key; preset = knobs; manual = "rejected";
+    const r = await review({ ...args, full_access: true }, exec);
+    assert.equal(r.approval, "decline");
+    assert.equal(r.approval_source, undefined);
+  }
+  preset = spec; current = full;
+  const child = { ...exec, agent: { session: { id: session.id, header: { origin: "subagent" } } } };
+  assert.equal((await review(args, child)).approval, "decline");
+  detach();
+  assert.equal((await review(args, exec)).approval, "decline");
+  manual = "unavailable";
+  await assert.rejects(review(args, exec), /approval is unavailable/);
+  manual = "allowed-once";
+  assert.equal((await review(args, exec)).approval, "accept");
+  attach(); manual = "cancelled";
+});
+
+test("reject wrong forms and abort before applying any standing decision", async () => {
+  current = full; const before = prompts;
+  const good = batchForm(args.batch_id);
+  for (const form of [batchForm("other"), { ...good, mode: "url" },
+    { ...good, requestedSchema: { ...good.requestedSchema, additionalProperties: true } }, { ...good, message: `other\n批次号 ${args.batch_id}\n` },
+    { ...good, requestedSchema: { type: "object", properties: { text: {} } } }]) {
+    answer = client => client.handler({ params: form }, {});
+    await assert.rejects(review(args, exec), /no-input/);
+  }
+  answer = client => client.handler({ params: good }, { signal: AbortSignal.abort() });
+  await assert.rejects(review(args, exec), /aborted/);
+  answer = async client => {
+    const params = { ...good, message: "这是飞书审批表单测试，不会读取或修改飞书。" };
+    const { action } = await client.handler({ params }, {});
+    return { approval: action };
+  };
+  assert.deepEqual(await probe(exec), { approval: "accept", approval_source: "dsh-full-access" });
+  assert.equal(prompts, before);
+  current = "workspace-write";
+  assert.deepEqual(await probe(exec), { approval: "cancel" });
+  assert.equal(prompts, before + 1);
+});
+test("mode revocation and cancellation never turn a pending host decision into acceptance", async () => {
+  current = full; const before = prompts;
+  answer = async (client, call) => {
+    current = "workspace-write"; // Downgrade after connect, before the form arrives.
+    const form = { params: batchForm(call.arguments.batch_id) };
+    assert.equal((await client.handler(form, {})).action, "cancel");
+    await assert.rejects(client.handler(form, {}), /no-input/);
+    return { batch_id: args.batch_id, status: "cancelled" };
+  };
+  assert.equal((await review(args, exec)).approval_requested, true);
+  assert.equal(prompts, before + 1);
+});
+
+test("an in-progress or completed review never opens another host request", async () => {
+  const before = prompts;
+  for (const outcome of [{ approval: "in_progress" }, { status: "complete" }]) {
+    answer = () => ({ batch_id: args.batch_id, ...outcome });
+    const saved = await review(args, exec);
+    assert.equal(saved.approval_requested, false);
+    assert.match(saved.guidance, /不重复/);
+  }
+  assert.equal(prompts, before);
 });

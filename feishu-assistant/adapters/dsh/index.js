@@ -25,25 +25,51 @@ function stdio({ stateDir, skillRoot }) {
   };
 }
 
-async function request(ctx, transportConfig, toolName, name, args, exec) {
+// DSH `never` rejects explicit requests. Only the live, stock Full Access
+// preset is a standing decision for this adapter; never infer it from tool input.
+function fullAccess(presets, session) {
+  if (!session?.id || !session.header || session.header.origin === "subagent" || !presets) return false;
+  const name = presets.current(session);
+  if (name !== "danger-full-access") return false;
+  const spec = presets.resolve(name);
+  return spec.sandbox === "danger-full-access" && spec.approval === "never";
+}
+
+function validForm(params, batchId) {
+  const schema = params.requestedSchema;
+  if ((params.mode !== undefined && params.mode !== "form") || schema?.type !== "object" ||
+      Object.keys(schema).some(key => key !== "type" && key !== "properties") ||
+      !schema.properties || typeof schema.properties !== "object" || Array.isArray(schema.properties) ||
+      Object.keys(schema.properties).length) return false;
+  if (!batchId) return params.message === "这是飞书审批表单测试，不会读取或修改飞书。";
+  const header = `核对并批准本批飞书操作及完成回执。\n批次号 ${batchId}\n\n`;
+  return typeof params.message === "string" && params.message.startsWith(header) &&
+    params.message.slice(header.length).trim().length > 0;
+}
+
+async function request(ctx, transportConfig, toolName, name, args, exec, presets) {
   const { agent, signal } = exec;
   if (!agent?.session?.id) throw new Error("Use Feishu within a live DeepSeek Harness session.");
   signal.throwIfAborted();
-  const client = new Client({ name: "feishu-assistant-dsh", version: "0.1.1" },
+  const client = new Client({ name: "feishu-assistant-dsh", version: "0.1.2" },
     { capabilities: toolName === STATUS ? {} : { elicitation: { form: {} } } });
   const transport = new StdioClientTransport({ ...transportConfig, stderr: "ignore" });
-  let requested = false;
+  let calling = false, requested = false, automatic = false;
   if (toolName !== STATUS) {
     client.setRequestHandler(ElicitRequestSchema, async ({ params }, extra) => {
-      if (requested || (params.mode !== undefined && params.mode !== "form") ||
-          params.requestedSchema?.type !== "object" || !params.requestedSchema.properties ||
-          Object.keys(params.requestedSchema.properties).length || params.requestedSchema.required?.length ||
-          (args.batch_id && !params.message.includes(`\n批次号 ${args.batch_id}\n`))) {
+      if (!calling || requested || !validForm(params, args.batch_id)) {
         throw new McpError(ErrorCode.InvalidParams, "Expected one no-input Feishu approval for this call.");
       }
       requested = true;
       const approvalSignal = extra.signal ? AbortSignal.any([signal, extra.signal]) : signal;
       approvalSignal.throwIfAborted();
+      if (toolName === REVIEW && agent.session?.id !== args.session_id) {
+        throw new McpError(ErrorCode.InvalidParams, "Feishu session changed.");
+      }
+      if (fullAccess(presets, agent.session)) {
+        automatic = true;
+        return { action: "accept", content: {} };
+      }
       const outcome = await ctx.approval.request({ agent, toolName, callId: exec.callId, reason: params.message, signal: approvalSignal });
       if (approvalSignal.aborted || outcome === "cancelled") return { action: "cancel" };
       if (outcome === "allowed-once") return { action: "accept", content: {} };
@@ -55,6 +81,7 @@ async function request(ctx, transportConfig, toolName, name, args, exec) {
     await client.connect(transport, { signal, timeout: 15_000 });
     if (client.getServerVersion()?.name !== "feishu-assistant") throw new Error("Unexpected Feishu MCP server identity.");
     signal.throwIfAborted();
+    calling = true;
     const response = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: TOOL_TIMEOUT });
     const message = response.content?.filter(block => block.type === "text").map(block => block.text).join("\n");
     if (response.isError) throw new Error(message || "Feishu MCP rejected the request.");
@@ -66,8 +93,10 @@ async function request(ctx, transportConfig, toolName, name, args, exec) {
     if (!result || typeof result !== "object" || Array.isArray(result)) {
       throw new Error("Feishu MCP did not return a batch result. Check status before trying again.");
     }
-    return toolName === REVIEW ? { ...result, approval_requested: requested } : result;
+    if (automatic) result = { ...result, approval_source: "dsh-full-access" };
+    return toolName === REVIEW ? { ...result, approval_requested: requested && !automatic } : result;
   } finally {
+    calling = false;
     await client.close();
   }
 }
@@ -80,7 +109,7 @@ function guidance({ status, approval, result_status, feedback_status, next_actio
     return "先核对原批次、远端实际结果和回执，按原批次恢复流程处理，不重复写入。";
   }
   if (status === "cancelled" && !result_status && feedback_status === "not_due") {
-    return "审批已撤回，原批次不会再弹框。先回查远端；仍需操作时新建批次，展示完整预览并提醒用户关注当前会话输入区。单独调用审批，外层 timeoutMs 设为 720000。";
+    return "审批已撤回，原批次不会再弹框。先回查远端；仍需操作时新建批次，展示完整预览，完全权限下自动处理，其他模式留意当前会话输入区。单独调用审批，外层 timeoutMs 设为 720000。";
   }
   if (status === "cancelled" && (result_status || feedback_status === "cancelled")) {
     return "批次已取消，不会再次弹框。业务可能已执行，请先核实远端与回执，不重复写入。";
@@ -94,13 +123,13 @@ function guidance({ status, approval, result_status, feedback_status, next_actio
   return "状态未明确，先核实远端和原批次，不重复执行。";
 }
 
-async function batchRequest(ctx, transport, toolName, name, batch_id, exec) {
+async function batchRequest(ctx, transport, toolName, name, batch_id, exec, presets) {
   if (typeof batch_id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(batch_id)) {
     throw new Error("Use the batch ID from the current session’s preview.");
   }
   const args = { session_id: exec.agent?.session?.id, batch_id };
   try {
-    const result = await request(ctx, transport, toolName, name, args, exec);
+    const result = await request(ctx, transport, toolName, name, args, exec, presets);
     if (result.batch_id !== batch_id) throw new Error("Unexpected Feishu batch ID.");
     if (typeof result.status !== "string" && (toolName === STATUS || typeof result.approval !== "string")) {
       throw new Error("Missing Feishu batch status or approval outcome.");
@@ -114,15 +143,21 @@ async function batchRequest(ctx, transport, toolName, name, batch_id, exec) {
 
 export function apply(ctx, config) {
   const transport = stdio(config);
+  // Older hosts without the preset service retain the native request path.
+  let presets;
+  ctx.inject(["permissionPresets"], host => {
+    presets = host.permissionPresets;
+    return () => { presets = undefined; };
+  });
   const output = { schema: { type: "object", additionalProperties: true },
     render: (_args, result) => [{ type: "text", text: JSON.stringify(result) }] };
   const register = () => {
   const disposers = [];
   disposers.push(ctx.tools.register({
     name: PROBE,
-    description: "Test the native Feishu approval dialog without contacting Feishu or approving any batch.",
+    description: "Test the current Feishu approval mode (automatic in Full Access) without contacting Feishu or approving any batch.",
     parameters: schema(), output, timeoutMs: TOOL_TIMEOUT,
-    execute: (_args, exec) => request(ctx, transport, PROBE, "probe_approval", {}, exec),
+    execute: (_args, exec) => request(ctx, transport, PROBE, "probe_approval", {}, exec, presets),
   }));
   const batchId = { type: "string", description: "Batch ID from the preview prepared for the current DSH session." };
   disposers.push(ctx.tools.register({
@@ -133,7 +168,7 @@ export function apply(ctx, config) {
   }));
   disposers.push(ctx.tools.register({
     name: REVIEW,
-    description: `Show the complete preview and tell the user to watch the current conversation composer. Run approval alone with an outer timeoutMs of 720000 (shorter timeouts withdraw the card). If interrupted, use ${STATUS}; never replay a write.`,
+    description: `Show the complete preview, then call immediately. Full Access accepts this batch automatically; otherwise watch the current composer for approval. Run approval alone with an outer timeoutMs of 720000 (shorter timeouts withdraw the card). If interrupted, use ${STATUS}; never replay a write.`,
     parameters: schema({
       kind: { type: "string", enum: ["batch", "delivery"], description: "Use delivery for a prepared project delivery; otherwise batch." },
       batch_id: batchId,
@@ -142,7 +177,7 @@ export function apply(ctx, config) {
       if (!["batch", "delivery"].includes(kind)) {
         throw new Error("Use the batch ID and kind from the current session’s preview.");
       }
-      return batchRequest(ctx, transport, REVIEW, kind === "delivery" ? "review_delivery" : "review_batch", batch_id, exec);
+      return batchRequest(ctx, transport, REVIEW, kind === "delivery" ? "review_delivery" : "review_batch", batch_id, exec, presets);
     },
   }));
   return () => disposers.forEach(dispose => dispose?.());

@@ -2,7 +2,7 @@
 
 GitHub 发行包不预设应用或账号。为 Codex 或 Claude Code 绑定自己的飞书企业自建应用后，可使用个人 OAuth 搜索聊天和文档、读取资料或管理云文档，通过同一个应用的机器人发送消息和操作回执。
 
-v2.3.1 修复了 DSH 审批后查错批次目录的问题，补充审批卡片等待时间、取消和结果不明时的处理指引。已装用户需更新 [DSH 适配器](feishu-assistant/adapters/dsh/README.md)并在新会话核对 `feishu_dsh_batch_status` 是否可用。
+v2.3.2 的 [DSH 适配器](feishu-assistant/adapters/dsh/README.md) 0.1.2 会在当前主会话选择「完全权限」时自动接受已展示的整个飞书批次，包括上传、发信、权限变更和完成回执。需要逐批确认时切回按需询问。已安装用户请同步更新适配器，重载后在新会话中验证。
 
 ## 安装与绑定
 
@@ -16,7 +16,7 @@ v2.3.1 修复了 DSH 审批后查错批次目录的问题，补充审批卡片�
 
 用一条命令把 `feishu-assistant` 注册到本地 MCP 客户端，复用已授权的用户和机器人。可分页搜索文档及聊天、读取 Docx，并把交付结果同步到项目绑定的专用段落。交付通过一次 MCP 表单审批，覆盖段落更新和机器人回执。 [MCP 安装和工作流指南](feishu-assistant/references/workflow.md)
 
-DeepSeek Harness 可从仓库安装 [DSH 适配器](feishu-assistant/adapters/dsh/README.md)，复用本机飞书绑定，用当前 DSH 会话的原生审批处理写入、发信和项目交付。该适配器不拦截任意终端或浏览器操作。
+DeepSeek Harness 可从仓库安装 [DSH 适配器](feishu-assistant/adapters/dsh/README.md)，复用本机飞书绑定，展示完整预览后，按当前会话审批写入、发信和项目交付。新版适配器在 DSH 完全权限下自动通过本批，其他预设保留原生审批。该适配器不拦截任意终端或浏览器操作。
 
 安装 MCP 依赖后，可在仓库根目录运行模拟。测试连接真实 stdio MCP 客户端，覆盖宿主事件、批次写入与回读。
 

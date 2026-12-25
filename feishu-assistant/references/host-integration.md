@@ -41,6 +41,6 @@ Python 只读请求支持在解释器前设置简单环境变量，例如 `PYTHO
 
 ## DeepSeek Harness
 
-DSH 使用仓库内的 [Bundle 适配器](../adapters/dsh/README.md)，而不是 Codex/Claude Code 的原生 Hook。Bundle 注册本机 stdio MCP 和两个 DSH 工具：探测审批，以及绑定当前 Agent 会话的批次审批。它将 DSH `approval` 服务的 `allowed-once`、`rejected`、`cancelled` 和 `unavailable` 分别映射为 MCP 的接受、拒绝、取消和错误；只有接受才会到达现有飞书执行器。
+DSH 使用[适配器](../adapters/dsh/README.md)绑定当前会话。表单到达时按 `permissionPresets.current(session)` 核对 `danger-full-access` 及其定义（`sandbox: danger-full-access`、`approval: never`），符合时由适配器接受本次无输入表单，并标明 `approval_source: dsh-full-access`。宿主的 `never` 单独只意味着不询问，显式请求会被拒绝。其他模式保留原生 `approval.request`；仅 `allowed-once` 接受，拒绝、撤销或不可用均停止。
 
 适配器不拦截 Bash、终端、浏览器或绕过 MCP 的飞书 API 调用。若宿主未提供可用的审批回答器，调用失败并保持批次待确认，不得改用聊天文本、终端输入或重复执行。运行版本需满足 Bundle 的 `engines.dsh`；当前实现按 DSH `0.3.0-rc.5` 验证。
