@@ -6,6 +6,7 @@ import { ElicitRequestSchema, ErrorCode, McpError } from "@modelcontextprotocol/
 export const inject = ["tools", "approval"];
 const PROBE = "feishu_dsh_probe_approval";
 const REVIEW = "feishu_dsh_review_batch";
+const STATUS = "feishu_dsh_batch_status";
 const TOOL_TIMEOUT = 10 * 60_000;
 const schema = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 
@@ -26,28 +27,30 @@ function stdio({ stateDir, skillRoot }) {
 
 async function request(ctx, transportConfig, toolName, name, args, exec) {
   const { agent, signal } = exec;
-  if (!agent?.session?.id) throw new Error("Use Feishu approval within a live DeepSeek Harness session.");
+  if (!agent?.session?.id) throw new Error("Use Feishu within a live DeepSeek Harness session.");
   signal.throwIfAborted();
-  const client = new Client({ name: "feishu-assistant-dsh", version: "0.1.0" },
-    { capabilities: { elicitation: { form: {} } } });
+  const client = new Client({ name: "feishu-assistant-dsh", version: "0.1.1" },
+    { capabilities: toolName === STATUS ? {} : { elicitation: { form: {} } } });
   const transport = new StdioClientTransport({ ...transportConfig, stderr: "ignore" });
   let requested = false;
-  client.setRequestHandler(ElicitRequestSchema, async ({ params }, extra) => {
-    if (requested || (params.mode !== undefined && params.mode !== "form") ||
-        params.requestedSchema?.type !== "object" || !params.requestedSchema.properties ||
-        Object.keys(params.requestedSchema.properties).length || params.requestedSchema.required?.length ||
-        (args.batch_id && !params.message.includes(`\n批次号 ${args.batch_id}\n`))) {
-      throw new McpError(ErrorCode.InvalidParams, "Expected one no-input Feishu approval for this call.");
-    }
-    requested = true;
-    const approvalSignal = extra.signal ? AbortSignal.any([signal, extra.signal]) : signal;
-    approvalSignal.throwIfAborted();
-    const outcome = await ctx.approval.request({ agent, toolName, reason: params.message, signal: approvalSignal });
-    if (approvalSignal.aborted || outcome === "cancelled") return { action: "cancel" };
-    if (outcome === "allowed-once") return { action: "accept", content: {} };
-    if (outcome === "rejected") return { action: "decline" };
-    throw new McpError(ErrorCode.InternalError, "DeepSeek Harness approval is unavailable.");
-  });
+  if (toolName !== STATUS) {
+    client.setRequestHandler(ElicitRequestSchema, async ({ params }, extra) => {
+      if (requested || (params.mode !== undefined && params.mode !== "form") ||
+          params.requestedSchema?.type !== "object" || !params.requestedSchema.properties ||
+          Object.keys(params.requestedSchema.properties).length || params.requestedSchema.required?.length ||
+          (args.batch_id && !params.message.includes(`\n批次号 ${args.batch_id}\n`))) {
+        throw new McpError(ErrorCode.InvalidParams, "Expected one no-input Feishu approval for this call.");
+      }
+      requested = true;
+      const approvalSignal = extra.signal ? AbortSignal.any([signal, extra.signal]) : signal;
+      approvalSignal.throwIfAborted();
+      const outcome = await ctx.approval.request({ agent, toolName, callId: exec.callId, reason: params.message, signal: approvalSignal });
+      if (approvalSignal.aborted || outcome === "cancelled") return { action: "cancel" };
+      if (outcome === "allowed-once") return { action: "accept", content: {} };
+      if (outcome === "rejected") return { action: "decline" };
+      throw new McpError(ErrorCode.InternalError, "DeepSeek Harness approval is unavailable.");
+    });
+  }
   try {
     await client.connect(transport, { signal, timeout: 15_000 });
     if (client.getServerVersion()?.name !== "feishu-assistant") throw new Error("Unexpected Feishu MCP server identity.");
@@ -55,13 +58,57 @@ async function request(ctx, transportConfig, toolName, name, args, exec) {
     const response = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: TOOL_TIMEOUT });
     const message = response.content?.filter(block => block.type === "text").map(block => block.text).join("\n");
     if (response.isError) throw new Error(message || "Feishu MCP rejected the request.");
-    const result = response.structuredContent;
+    // FastMCP versions without an output schema return JSON only as a text block.
+    let result = response.structuredContent;
+    if (result == null && response.content?.length === 1 && response.content[0].type === "text") {
+      try { result = JSON.parse(response.content[0].text); } catch { /* reject below */ }
+    }
     if (!result || typeof result !== "object" || Array.isArray(result)) {
       throw new Error("Feishu MCP did not return a batch result. Check status before trying again.");
     }
-    return result;
+    return toolName === REVIEW ? { ...result, approval_requested: requested } : result;
   } finally {
     await client.close();
+  }
+}
+
+function guidance({ status, approval, result_status, feedback_status, next_action }) {
+  if (approval === "in_progress") return "此批次已有审批在进行，请等待，不重复提交。";
+  if (approval) return `审批未完成；先用 ${STATUS} 核对本批次，不改走聊天或终端确认。`;
+  if (status === "running" || status === "approved") return "批次已获批，请等待并查询原批次，不重复执行。";
+  if (next_action || status === "business_unknown" || status === "needs_ai_recovery") {
+    return "先核对原批次、远端实际结果和回执，按原批次恢复流程处理，不重复写入。";
+  }
+  if (status === "cancelled" && !result_status && feedback_status === "not_due") {
+    return "审批已撤回，原批次不会再弹框。先回查远端；仍需操作时新建批次，展示完整预览并提醒用户关注当前会话输入区。单独调用审批，外层 timeoutMs 设为 720000。";
+  }
+  if (status === "cancelled" && (result_status || feedback_status === "cancelled")) {
+    return "批次已取消，不会再次弹框。业务可能已执行，请先核实远端与回执，不重复写入。";
+  }
+  if (["cancelled", "declined", "expired"].includes(status)) {
+    return "该批次已结束，不会再次弹框。先回查远端；仍需操作时新建批次、展示完整预览并重新审批。";
+  }
+  if (status === "awaiting_confirmation") return "仍待确认，不代表审批框已显示。先核实是否已有审批在进行，不自动重试。";
+  if (status === "business_done" || feedback_status === "pending") return "业务已有结果，仅核对回执，不重复执行。";
+  if (["complete", "partial", "failed"].includes(status)) return "批次已结束，按逐项结果和远端回读核实，不重复执行。";
+  return "状态未明确，先核实远端和原批次，不重复执行。";
+}
+
+async function batchRequest(ctx, transport, toolName, name, batch_id, exec) {
+  if (typeof batch_id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(batch_id)) {
+    throw new Error("Use the batch ID from the current session’s preview.");
+  }
+  const args = { session_id: exec.agent?.session?.id, batch_id };
+  try {
+    const result = await request(ctx, transport, toolName, name, args, exec);
+    if (result.batch_id !== batch_id) throw new Error("Unexpected Feishu batch ID.");
+    if (typeof result.status !== "string" && (toolName === STATUS || typeof result.approval !== "string")) {
+      throw new Error("Missing Feishu batch status or approval outcome.");
+    }
+    return { ...result, guidance: guidance(result) };
+  } catch (error) {
+    if (toolName === STATUS || !args.session_id) throw error;
+    throw new Error(`${error.message} 结果未核实，请先用 ${STATUS} 查询 ${batch_id}，不要重新审批或执行。`, { cause: error });
   }
 }
 
@@ -77,19 +124,25 @@ export function apply(ctx, config) {
     parameters: schema(), output, timeoutMs: TOOL_TIMEOUT,
     execute: (_args, exec) => request(ctx, transport, PROBE, "probe_approval", {}, exec),
   }));
+  const batchId = { type: "string", description: "Batch ID from the preview prepared for the current DSH session." };
+  disposers.push(ctx.tools.register({
+    name: STATUS,
+    description: "Check a DSH batch or delivery without opening approval. Use this instead of another MCP server’s batch_status after a timeout, cancellation or uncertain review. Never assume a missing batch is safe to rerun.",
+    parameters: schema({ batch_id: batchId }, ["batch_id"]), output, timeoutMs: TOOL_TIMEOUT,
+    execute: ({ batch_id }, exec) => batchRequest(ctx, transport, STATUS, "batch_status", batch_id, exec),
+  }));
   disposers.push(ctx.tools.register({
     name: REVIEW,
-    description: "After showing the complete Feishu operation and feedback preview, request one native approval for this DSH session. If execution is uncertain, check batch status instead of repeating the review.",
+    description: `Show the complete preview and tell the user to watch the current conversation composer. Run approval alone with an outer timeoutMs of 720000 (shorter timeouts withdraw the card). If interrupted, use ${STATUS}; never replay a write.`,
     parameters: schema({
       kind: { type: "string", enum: ["batch", "delivery"], description: "Use delivery for a prepared project delivery; otherwise batch." },
-      batch_id: { type: "string", description: "Batch ID from the preview prepared for the current DSH session." },
+      batch_id: batchId,
     }, ["kind", "batch_id"]), output, timeoutMs: TOOL_TIMEOUT,
     execute: ({ kind, batch_id }, exec) => {
-      if (!["batch", "delivery"].includes(kind) || typeof batch_id !== "string" || !batch_id || /[\r\n]/.test(batch_id)) {
+      if (!["batch", "delivery"].includes(kind)) {
         throw new Error("Use the batch ID and kind from the current session’s preview.");
       }
-      return request(ctx, transport, REVIEW, kind === "delivery" ? "review_delivery" : "review_batch",
-        { session_id: exec.agent?.session?.id, batch_id }, exec);
+      return batchRequest(ctx, transport, REVIEW, kind === "delivery" ? "review_delivery" : "review_batch", batch_id, exec);
     },
   }));
   return () => disposers.forEach(dispose => dispose?.());

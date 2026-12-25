@@ -547,6 +547,9 @@ PY"""
                 self.assertNotIn(preview['confirmation'], forms[-1].message)
                 self.assertNotIn('可复制', forms[-1].message)
                 shown = len(forms)
+                # A saved terminal decision is not a new approval request, even in a fresh client.
+                await call('batch_status', {**args, 'session_id': 'wrong'}, error='this session')
+                self.assertEqual((await call('batch_status', args, connection=other))['status'], status)
                 self.assertEqual((await call('review_batch', args, connection=other))['status'], status)
                 self.assertEqual(len(forms), shown)
                 self.assertEqual((await call('batch_status', args, connection=other))['status'], status)

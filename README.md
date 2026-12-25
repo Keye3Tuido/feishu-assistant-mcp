@@ -2,7 +2,7 @@
 
 GitHub 发行包不预设应用或账号。为 Codex 或 Claude Code 绑定自己的飞书企业自建应用后，可使用个人 OAuth 搜索聊天和文档、读取资料或管理云文档，通过同一个应用的机器人发送消息和操作回执。
 
-v2.3.0 新增 DeepSeek Harness 适配器，复用本机飞书绑定并通过当前 DSH 会话审批批次；同时保留聊天原文、截图和附件读取能力。升级后请重新安装并核验原生 Hook，重新打开客户端加载新工具。
+v2.3.1 修复了 DSH 审批后查错批次目录的问题，补充审批卡片等待时间、取消和结果不明时的处理指引。已装用户需更新 [DSH 适配器](feishu-assistant/adapters/dsh/README.md)并在新会话核对 `feishu_dsh_batch_status` 是否可用。
 
 ## 安装与绑定
 

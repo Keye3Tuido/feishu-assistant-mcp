@@ -23,6 +23,11 @@ class DshAdapterTests(unittest.TestCase):
         self.assertNotIn("access_token", source)
         self.assertNotIn("process.stdin", source)
 
+    def test_native_status_and_review(self):
+        test = ADAPTER / "test_status.mjs"
+        result = subprocess.run(["node", "--test", str(test)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_javascript_parses(self):
         result = subprocess.run(["node", "--check", str(ADAPTER / "index.js")], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

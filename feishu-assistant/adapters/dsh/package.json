@@ -1,6 +1,6 @@
 {
   "name": "@keye3tuido/dsh-feishu-assistant",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Connect the local Feishu Assistant and review batches through DeepSeek Harness approval.",
   "type": "module",
